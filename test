@@ -41,4 +41,7 @@ trap 'rm -rf "$state_root"' EXIT
 "$here/tests/uuidv7_fallback_test" || rc=$?   # daemon retry / no-silent-fallback policy
 "$here/tests/uuidv7_load_test"    || rc=$?   # concurrency invariants under load (no perf gating)
 "$here/tests/uuidv7_fuzz_test"    || rc=$?   # hostile/malformed protocol input (robustness)
+for suite in uuidv7_daemon_test uuidv7_daemon_persist_test uuidv7_service_mode_test uuidv7_load_test uuidv7_fuzz_test uuidv7z_daemon_test; do
+	UUIDV7_DAEMON_EXE="$UUIDV7Z" "$here/tests/$suite" || rc=$?
+done
 exit "$rc"

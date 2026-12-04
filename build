@@ -1,28 +1,48 @@
 #!/usr/bin/env bash
-# Build uuidv7z with Nix and publish it in bin/$PLATFORM/ for this host.
+# Build and publish the selected UUIDv7 implementation for this host.
 #
-#   ./build                 ReleaseFast (default)
-#   ./build --debug         Debug profile
-#   ./build --test          also run the Zig core unit tests
-#   ./build --no-publish    retain the build without changing the PATH command
-#   ./build --print-prefix  print the retained product prefix to stdout
+#   ./build                        Build the CANONICAL_IMPL package with Nix
+#   ./build canonize zig|luajit     Record the default for the next build
+#   ./build --all-impls             Build both implementations
+#   ./build --debug                 Use the Zig Debug profile
+#   ./build --test                  Also run the Zig core unit tests
+#   ./build --no-publish            Retain build-only products
+#   ./build --print-prefix          Print product prefixes to stdout
 set -eu
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here"
 
 fail() { printf 'build: %s\n' "$*" >&2; exit 1; }
 
-profile=ReleaseFast package=uuidv7z run_tests=0 publish=1 print_prefix=0
+if [ "${1:-}" = canonize ]; then
+	[ "$#" = 2 ] || fail 'usage: ./build canonize zig|luajit'
+	case "$2" in zig|luajit) ;; *) fail "unknown implementation '$2'" ;; esac
+	case "$(cat CANONICAL_IMPL; printf .)" in
+		"$2".|"$2"$'\n.') ;;
+		*) selection="$(mktemp .canonize.XXXXXX)"; printf '%s\n' "$2" >"$selection"; mv -f "$selection" CANONICAL_IMPL ;;
+	esac
+	printf '%s implementation canonized. Rerun ./build to rebuild.\n' "$2"
+	exit 0
+fi
+
+profile=ReleaseFast run_tests=0 publish=1 print_prefix=0 all_impls=0
 for a in "$@"; do
 	case "$a" in
-		--debug) profile=Debug; package=uuidv7z-debug ;;
+		--debug) profile=Debug ;;
 		--test) run_tests=1 ;;
 		--no-publish) publish=0 ;;
 		--print-prefix) print_prefix=1 ;;
-		-h|--help) sed -n '2,8s/^# \{0,1\}//p' "$0"; exit 0 ;;
+		--all-impls|--all-implementations) all_impls=1 ;;
+		-h|--help) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 0 ;;
 		*) fail "unknown argument '$a'" ;;
 	esac
 done
+
+case "$(cat CANONICAL_IMPL; printf .)" in
+	zig.|$'zig\n.') canonical=zig ;;
+	luajit.|$'luajit\n.') canonical=luajit ;;
+	*) fail 'CANONICAL_IMPL must contain zig or luajit. Run ./build canonize zig or ./build canonize luajit.' ;;
+esac
 
 machine="$(uname -m)"
 case "$machine" in
@@ -31,65 +51,90 @@ case "$machine" in
 	*) fail "unsupported architecture $machine" ;;
 esac
 kernel="$(uname -s)"
-variant=
 case "$kernel" in
 	Linux) os=linux; system="$nix_arch-linux"; variant=musl ;;
-	Darwin) os=macos; system="$nix_arch-darwin" ;;
+	Darwin) os=macos; system="$nix_arch-darwin"; variant= ;;
 	MINGW*|MSYS*|CYGWIN*) fail 'build Windows products from a Nix host with ./build-all' ;;
 	*) fail "unsupported OS $kernel" ;;
 esac
 host="$os-$arch"
 platform="${PLATFORM:-$host}"
 [ "$platform" = "$host" ] || fail "PLATFORM=$platform does not match this host ($host)"
+if [ "$profile" = Debug ] && [ "$canonical" = luajit ] && [ "$all_impls" = 0 ]; then
+	fail 'the Debug profile applies to Zig; select zig or build both implementations'
+fi
 
-out_dir=.nix-out
-[ "$publish" = 1 ] || out_dir="$out_dir/build-only"
-prefix="$out_dir/$platform/${variant:+$variant/}$profile"
-
-# Verify under a temporary GC root before replacing the retained output.
-mkdir -p "$(dirname "$prefix")"
-stage="$(mktemp -d "${TMPDIR:-/tmp}/uuidv7z-build.XXXXXX")"
-publication=
-cleanup() {
-	if [ -n "$publication" ]; then
-		rm -f "$publication/uuidv7z" >&2
-		rmdir "$publication"
-	fi
-	rm -f "$stage/product" >&2
-	rmdir "$stage"
+verify_native() {
+	local description
+	description="$(LC_ALL=C file -b "$1")"
+	case "$os:$description" in
+		linux:ELF\ 64-bit*"$elf_arch"*statically\ linked*) ;;
+		macos:Mach-O*"$arch"\ executable*|macos:Mach-O*executable\ "$arch"*) ;;
+		macos:Mach-O*x86_64\ executable*|macos:Mach-O*executable\ x86_64*)
+			[ "$arch" = amd64 ] || fail "unexpected executable for $platform ($description)" ;;
+		*) fail "unexpected executable for $platform ($description)" ;;
+	esac
 }
-trap cleanup EXIT
-nix build "$here#packages.$system.$package" --out-link "$stage/product" >&2
-exe="$stage/product/bin/uuidv7z"
-description="$(LC_ALL=C file -b "$exe")"
-case "$os:$description" in
-	linux:ELF\ 64-bit*"$elf_arch"*statically\ linked*) ;;
-	macos:Mach-O*"$arch"\ executable*|macos:Mach-O*executable\ "$arch"*) ;;
-	macos:Mach-O*x86_64\ executable*|macos:Mach-O*executable\ x86_64*)
-		[ "$arch" = amd64 ] || fail "unexpected executable for $platform ($description)" ;;
-	*) fail "unexpected executable for $platform ($description)" ;;
-esac
-about="$(MUTE_DEBUG_STATUS=1 "$exe" --about)" || fail "$exe does not run"
 
-if [ "$run_tests" = 1 ]; then
-	nix build "$here#checks.$system.uuidv7z-unit" --no-link >&2
-fi
-
-dir="bin/$platform"
-if [ "$publish" = 1 ]; then
-	mkdir -p "$dir"
-	if [ -d "$dir/uuidv7z" ] || { [ -e "$dir/uuidv7z" ] && [ ! -L "$dir/uuidv7z" ]; }; then
-		fail "refusing to replace $dir/uuidv7z"
+build_product() (
+	local impl="$1" package product_profile="$profile" product_variant="$variant"
+	if [ "$impl" = luajit ]; then
+		package=uuidv7-luajit
+		product_profile=ReleaseFast
+		product_variant=
+	elif [ "$profile" = Debug ]; then
+		package=uuidv7-zig-debug
+	else
+		package=uuidv7-zig
 	fi
-	publication="$(mktemp -d "$dir/.uuidv7z.XXXXXX")"
-	ln -s "../../$prefix/bin/uuidv7z" "$publication/uuidv7z"
-fi
+	local out_dir=.nix-out
+	[ "$publish" = 1 ] || out_dir="$out_dir/build-only"
+	local prefix="$out_dir/$impl/$platform/${product_variant:+$product_variant/}$product_profile"
+	mkdir -p "$(dirname "$prefix")"
+	local stage publication=""
+	stage="$(mktemp -d "${TMPDIR:-/tmp}/uuidv7-build.XXXXXX")"
+	# shellcheck disable=SC2329 # invoked by EXIT
+	cleanup() {
+		if [ -n "$publication" ]; then
+			rm -f "$publication/uuidv7" >&2
+			rmdir "$publication"
+		fi
+		rm -f "$stage/product" >&2
+		rmdir "$stage"
+	}
+	trap cleanup EXIT
+	nix build "$here#packages.$system.$package" --out-link "$stage/product" >&2
+	local exe="$stage/product/bin/uuidv7" about
+	if [ "$impl" = zig ]; then verify_native "$exe"; fi
+	about="$(MUTE_DEBUG_STATUS=1 "$exe" --about)" || fail "$exe does not run"
 
-# Nix registers the final out-link as a GC root at its final pathname.
-nix-store --add-root "$here/$prefix" --realise "$(readlink "$stage/product")" >&2
-if [ "$publish" = 1 ]; then
-	mv -f "$publication/uuidv7z" "$dir/uuidv7z"
-	printf 'published %s/uuidv7z\n' "$dir" >&2
+	local dir="bin/$platform" previous
+	if [ "$publish" = 1 ] && [ "$impl" = "$canonical" ]; then
+		mkdir -p "$dir"
+		if [ -L "$dir/uuidv7" ]; then
+			previous="$(readlink "$dir/uuidv7")"
+			case "$previous" in
+				../../.nix-out/zig/"$platform"/*/bin/uuidv7|../../.nix-out/luajit/"$platform"/*/bin/uuidv7) ;;
+				*) fail "refusing to replace unmanaged link $dir/uuidv7" ;;
+			esac
+		elif [ -e "$dir/uuidv7" ]; then
+			fail "refusing to replace $dir/uuidv7"
+		fi
+		publication="$(mktemp -d "$dir/.uuidv7.XXXXXX")"
+		ln -s "../../$prefix/bin/uuidv7" "$publication/uuidv7"
+	fi
+
+	nix-store --add-root "$here/$prefix" --realise "$(readlink "$stage/product")" >&2
+	if [ -n "$publication" ]; then
+		mv -f "$publication/uuidv7" "$dir/uuidv7"
+		printf 'published %s/uuidv7 (%s)\n' "$dir" "$impl" >&2
+	fi
+	printf 'built %s: %s\n' "$prefix" "$about" >&2
+	if [ "$print_prefix" = 1 ]; then printf '%s\n' "$prefix"; fi
+)
+
+if [ "$run_tests" = 1 ]; then nix build "$here#checks.$system.uuidv7z-unit" --no-link >&2; fi
+if [ "$all_impls" = 1 ]; then
+	if [ "$canonical" = zig ]; then build_product luajit; else build_product zig; fi
 fi
-printf 'built %s: %s\n' "$prefix" "$about" >&2
-if [ "$print_prefix" = 1 ]; then printf '%s\n' "$prefix"; fi
+build_product "$canonical"

@@ -28,7 +28,7 @@ local run = base .. "/uuidv7_dtest_" .. tostring(os.time())
 sh.execute("mkdir -p '" .. run .. "'")
 local sock = run .. "/d.sock"
 local logf = run .. "/d.log"
-local exe = self_dir .. "/../bin/uuidv7"
+local exe = os.getenv("UUIDV7_DAEMON_EXE") or self_dir .. "/../bin/uuidv7"
 local libp = self_dir .. "/../lib/?.lua;;"
 
 local derrf = run .. "/derr"   -- capture daemon stderr (LuaJIT tracebacks land here)
@@ -176,6 +176,12 @@ local function body()
 		local h = sh.popen(string.format("env UUIDV7_SOCK=%q LUA_PATH=%q %q --api c5 2>/dev/null", sock, libp, exe), "r")
 		local out = h:read("*a"); h:close()
 		ok("--api c5 returns 5 uuids", #lines_of(out) == 5, out)
+		for _, flag in ipairs({ "--raw", "--socket-api" }) do
+			h = sh.popen(string.format("env UUIDV7_SOCK=%q LUA_PATH=%q %q %s c1000 2>/dev/null",
+				sock, libp, exe, flag), "r")
+			out = h:read("*a"); h:close()
+			ok(flag .. " returns the entire batch", #lines_of(out) == 1000)
+		end
 	end
 
 	-- restart: re-exec preserving the socket. Synchronize on the NEW readiness line.

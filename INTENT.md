@@ -5,14 +5,16 @@ the open questions below still need answers from the BDFN (Benevolent Dictator F
 
 ## Purpose and users
 
-A small, fast generator of RFC 9562 UUIDv7 values for people and services that
+A small, fast generator of time-ordered UUIDv7 identifiers for people and services that
 need time-ordered identifiers (database keys, record and audit IDs). It runs as a
 CLI, an optional local daemon and, once the Zig port lands, as a library with a
 C ABI that other programs can embed.
 
 ## Desired outcomes
 
-- Every value is a valid RFC 9562 version 7 UUID (version and variant bits set).
+- Values carry the standard UUIDv7 version, variant and Unix milliseconds.
+  The retained nanosecond layout diverges from RFC 9562 as documented in
+  [CODE_REVIEW.md](CODE_REVIEW.md).
 - Values from one machine are strictly increasing and unique, including when the
   clock is coarse (1 ms or 100 ns resolution) or steps backward.
 - The encoded timestamp is recoverable (`--extract-timestamp-ms/-ns`), with
@@ -24,8 +26,9 @@ C ABI that other programs can embed.
 
 ## Scope and non-goals
 
-- In scope: generation, ordering guarantees, timestamp extraction, the CLI,
-  the LuaJIT daemon on Unix, and cross-compiled Zig builds for macOS aarch64,
+- In scope: generation, ordering guarantees, timestamp extraction, CLI and
+  daemon parity between the default Zig/C implementation and portable LuaJIT,
+  and cross-compiled Zig builds for macOS aarch64,
   Linux aarch64/x86_64 and Windows aarch64/x86_64.
 - Not in scope without a separate decision: package publishing, GitHub
   releases, a wasm32 integration for JavaScript consumers (feasibility note only).
@@ -48,6 +51,11 @@ C ABI that other programs can embed.
 
 ## Decisions
 
+- Default implementation (2026-12-04). Both implementations expose the
+  `uuidv7` command and a shared daemon protocol. `CANONICAL_IMPL` selects Zig/C
+  by default. The LuaJIT script provides a portable alternative.
+- UUID layout (2026-12-04). Retain exact nanosecond extraction and live ordering
+  with the existing 20-bit fraction. Defer full RFC 9562 generator compliance.
 - Ordering goal (BDFN, 2026-10-14): monotonicity across the entire machine, so
   both implementations share one counter and the Zig CLI uses a running daemon.
 - Windows gets the daemon (BDFN, 2026-10-14): Winsock AF_UNIX sockets and WSAPoll,

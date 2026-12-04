@@ -1,5 +1,5 @@
 /*
- * uuidv7 C ABI: the public interface of the pure Zig UUIDv7 core (RFC 9562).
+ * uuidv7 C ABI: the public interface of the pure Zig core and its nanosecond layout.
  *
  * The core performs no I/O. Callers supply the current time, a 64-bit random
  * value and the stored counter state, so identical inputs give identical bytes.
@@ -55,7 +55,8 @@ const char *uuidv7_version(size_t *len);
 int uuidv7_advance(const uuidv7_state *stored, int64_t current_ns, int is_static,
 	uint64_t random, uuidv7_state *out, uint8_t *kind, uint8_t *used_random);
 
-/* RFC 9562 bytes for nanotime in [0, INT64_MAX] and a 54-bit counter. out_len >= 16. */
+/* Project-format UUID bytes for nanotime in [0, INT64_MAX] and a 54-bit counter.
+ * The 20-bit fraction exceeds the 12-bit UUIDv7 fraction in RFC 9562. out_len >= 16. */
 int uuidv7_encode(int64_t nanotime, uint64_t counter, uint8_t *out, size_t out_len);
 
 /* Lowercase hex of 16 bytes; 36 chars with hyphens, else 32. */

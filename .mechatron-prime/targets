@@ -2,6 +2,6 @@
 # The check runs ./test: LuaJIT suites, Zig unit tests and both
 # LuaJIT-oracle differential suites against the Zig/C build.
 packages.x86_64-linux.default
-packages.x86_64-linux.uuidv7z
+packages.x86_64-linux.uuidv7-zig
 checks.x86_64-linux.uuidv7-test
 checks.x86_64-linux.luajit-windows-x86_64

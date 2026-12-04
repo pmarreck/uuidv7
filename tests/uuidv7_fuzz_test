@@ -35,7 +35,7 @@ local run = base .. "/uuidv7_fuzz_" .. tostring(os.time()) .. "_" .. tostring(se
 sh.execute("mkdir -p '" .. run .. "'")
 local sock = run .. "/d.sock"
 local logf = run .. "/d.log"
-local exe = self_dir .. "/../bin/uuidv7"
+local exe = os.getenv("UUIDV7_DAEMON_EXE") or self_dir .. "/../bin/uuidv7"
 local libp = self_dir .. "/../lib/?.lua;;"
 local derrf = run .. "/derr"
 

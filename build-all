@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-compile uuidv7z for every supported target and verify each product's
+# Cross-compile the Zig implementation for every supported target and verify each product's
 # file headers. Leaves the published host entrypoint (bin/<PLATFORM>/) alone.
 # A successful cross-compile is compile evidence only; runtime verification
 # needs a real run on that platform.
@@ -23,11 +23,11 @@ run() { if command -v zig >/dev/null 2>&1 && command -v file >/dev/null 2>&1; th
 
 # triple | product files | expected `file` description fragments (one per product)
 targets=(
-	"x86_64-linux-musl|bin/uuidv7z lib/libuuidv7.so|ELF 64-bit LSB executable, x86-64*statically linked;ELF 64-bit LSB shared object, x86-64"
-	"aarch64-linux-musl|bin/uuidv7z lib/libuuidv7.so|ELF 64-bit LSB executable, ARM aarch64*statically linked;ELF 64-bit LSB shared object, ARM aarch64"
-	"aarch64-macos|bin/uuidv7z lib/libuuidv7.dylib|Mach-O 64-bit*arm64 executable;Mach-O 64-bit*arm64 dynamically linked shared library"
-	"x86_64-windows-gnu|bin/uuidv7z.exe bin/uuidv7.dll|PE32+ executable*console*x86-64;PE32+ executable*DLL*x86-64"
-	"aarch64-windows-gnu|bin/uuidv7z.exe bin/uuidv7.dll|PE32+ executable*console*ARM64;PE32+ executable*DLL*ARM64"
+	"x86_64-linux-musl|bin/uuidv7 lib/libuuidv7.so|ELF 64-bit LSB executable, x86-64*statically linked;ELF 64-bit LSB shared object, x86-64"
+	"aarch64-linux-musl|bin/uuidv7 lib/libuuidv7.so|ELF 64-bit LSB executable, ARM aarch64*statically linked;ELF 64-bit LSB shared object, ARM aarch64"
+	"aarch64-macos|bin/uuidv7 lib/libuuidv7.dylib|Mach-O 64-bit*arm64 executable;Mach-O 64-bit*arm64 dynamically linked shared library"
+	"x86_64-windows-gnu|bin/uuidv7.exe bin/uuidv7.dll|PE32+ executable*console*x86-64;PE32+ executable*DLL*x86-64"
+	"aarch64-windows-gnu|bin/uuidv7.exe bin/uuidv7.dll|PE32+ executable*console*ARM64;PE32+ executable*DLL*ARM64"
 	"wasm32-freestanding|bin/uuidv7.wasm|WebAssembly (wasm) binary"
 )
 

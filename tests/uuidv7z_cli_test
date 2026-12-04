@@ -30,8 +30,7 @@ run() {
 same() {
 	run L "${lua_cli[@]}" "$@"
 	run Z "$zig_cli" "$@"
-	local zerr="${Z_err//uuidv7z/uuidv7}"
-	if [ "$L_rc" = "$Z_rc" ] && [ "$L_out" = "$Z_out" ] && [ "$L_err" = "$zerr" ]; then
+	if [ "$L_rc" = "$Z_rc" ] && [ "$L_out" = "$Z_out" ] && [ "$L_err" = "$Z_err" ]; then
 		pass "same: uuidv7 $* (rc=$L_rc)"
 	else
 		fail "same: uuidv7 $*: lua rc=$L_rc out=[$L_out] err=[$L_err] | zig rc=$Z_rc out=[$Z_out] err=[$zerr]"
@@ -173,17 +172,21 @@ check "uuidv7 + uuidv7z: 8 mixed concurrent workers x 20 all unique" '[ "$(print
 # ---- uuidv7z-specific surface ----
 run Z "$zig_cli" --about
 check "--about is one line with name, version and platform" \
-	'[ "$Z_rc" = 0 ] && [ "$(printf "%s\n" "$Z_out" | wc -l)" -eq 1 ] && [[ "$Z_out" == "uuidv7z 0.2.0 "*"("*"-"*")" ]]'
+	'[ "$Z_rc" = 0 ] && [ "$(printf "%s\n" "$Z_out" | wc -l)" -eq 1 ] && [[ "$Z_out" == "uuidv7 0.2.0 "*"("*"-"*")" ]]'
 run Z "$zig_cli" -a
-check "-a matches --about" '[ "$Z_rc" = 0 ] && [[ "$Z_out" == "uuidv7z 0.2.0 "* ]]'
+check "-a matches --about" '[ "$Z_rc" = 0 ] && [[ "$Z_out" == "uuidv7 0.2.0 "* ]]'
 for h in -h --help; do
 	run Z "$zig_cli" "$h"
-	check "$h prints usage" '[ "$Z_rc" = 0 ] && [[ "$Z_out" == *"Usage: uuidv7z"* ]] && [[ "$Z_out" == *"--extract-timestamp-ns"* ]]'
+	check "$h prints usage" '[ "$Z_rc" = 0 ] && [[ "$Z_out" == *"Usage: uuidv7 "* ]] && [[ "$Z_out" == *"--extract-timestamp-ns"* && "$Z_out" == *"--daemon"* && "$Z_out" == *"--api"* && "$Z_out" == *"--test"* ]]'
 done
-for d in --daemon --api --raw --socket-api; do
-	run Z "$zig_cli" "$d"
-	check "$d is refused (LuaJIT-only daemon)" '[ "$Z_rc" = 1 ] && [ -z "$Z_out" ] && [[ "$Z_err" == *"not supported by uuidv7z"* ]]'
+run Z "$zig_cli" --daemon --bogus
+check "--daemon refuses unknown options" '[ "$Z_rc" = 2 ] && [ -z "$Z_out" ] && [[ "$Z_err" == *"unknown --daemon option: --bogus"* ]]'
+for d in --api --raw --socket-api; do
+	run Z "$zig_cli" "$d" PING
+	check "$d reports an unreachable daemon" '[ "$Z_rc" = 1 ] && [ -z "$Z_out" ] && [[ "$Z_err" == *"no daemon reachable"* ]]'
 done
+run Z "$zig_cli" --test
+check "--test checks the native ABI without a daemon" '[ "$Z_rc" = 0 ] && [[ "$Z_out" == *"self-test passed"* ]]'
 
 echo "$((tests - fails))/$tests uuidv7z CLI differential tests passed"
 [ "$fails" -eq 0 ]

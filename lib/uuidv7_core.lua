@@ -1,4 +1,4 @@
--- uuidv7 core: the single source of truth for RFC 9562 UUIDv7 generation.
+-- LuaJIT UUIDv7 core with the project's nanosecond layout.
 -- Shared by the CLI (locked-file counter backends) and the daemon (in-memory backend).
 -- Pure LuaJIT + FFI, zero dependencies.
 
@@ -230,6 +230,10 @@ else
 	ffi.cdef[[
 		uint32_t geteuid(void);
 		int fstat(int fd, void *buf);
+		int lstat(const char *path, void *buf);
+		int fchmod(int fd, mode_t mode);
+		int fchmodat(int dirfd, const char *path, mode_t mode, int flags);
+		int fstatat(int dirfd, const char *path, void *buf, int flags);
 		int openat(int dirfd, const char *pathname, int flags, ...);
 		int renameat(int olddirfd, const char *oldpath, int newdirfd, const char *newpath);
 	]]
@@ -249,12 +253,27 @@ end
 local CSIDL_LOCAL_APPDATA = 0x1c
 local STATE_DIR_MODE = 448   -- 0700
 local O_DIRECTORY = is_macos and 0x100000 or ((jit.arch == "arm64" or jit.arch == "arm") and 0x4000 or 0x10000)
+local DIR_FLAGS = bit.bor(O_DIRECTORY, O_NOFOLLOW)
+local AT_SYMLINK_NOFOLLOW = is_macos and 0x20 or 0x100
+local ENOENT, EACCES = 2, 13
 -- struct stat field offsets: st_mode (width), st_uid.
 local ST_MODE_OFF, ST_MODE_U16, ST_UID_OFF
 if is_macos then ST_MODE_OFF, ST_MODE_U16, ST_UID_OFF = 4, true, 16
 elseif jit.arch == "arm64" then ST_MODE_OFF, ST_MODE_U16, ST_UID_OFF = 16, false, 24
 else ST_MODE_OFF, ST_MODE_U16, ST_UID_OFF = 24, false, 28 end
-local S_IFMT, S_IFDIR = 0xF000, 0x4000
+local S_IFMT, S_IFDIR, S_IFREG, S_IFSOCK = 0xF000, 0x4000, 0x8000, 0xC000
+
+local function stat_mode(st)
+	return ST_MODE_U16 and ffi.cast("uint16_t*", st + ST_MODE_OFF)[0] or ffi.cast("uint32_t*", st + ST_MODE_OFF)[0]
+end
+
+local function stat_uid(st)
+	return ffi.cast("uint32_t*", st + ST_UID_OFF)[0]
+end
+
+local function owned_dir(st)
+	return bit.band(stat_mode(st), S_IFMT) == S_IFDIR and stat_uid(st) == C.geteuid()
+end
 
 -- Create the directory and any missing parents (0700 on POSIX; Windows
 -- directories inherit the per-user Local AppData ACL). Existing ones are kept.
@@ -270,43 +289,83 @@ function M.ensure_dir(dir)
 	end
 end
 
--- POSIX: create `dir` if needed and open it, or return nil unless it is a real
--- directory (not a symlink) owned by the effective user with no group/other
--- permissions. The returned fd anchors openat(), so the checked directory is the
--- one used. Caller closes it.
-function M.open_private_dir(dir)
-	local function open_dir() return C.open(dir, bit.bor(O_DIRECTORY, O_NOFOLLOW), ffi.new("int", 0)) end
-	local fd = open_dir()
-	if fd < 0 then M.ensure_dir(dir); fd = open_dir() end
-	if fd < 0 then return nil end
-	local st = ffi.new("uint8_t[256]")
-	local ok = false
-	if C.fstat(fd, st) == 0 then
-		local mode = ST_MODE_U16 and ffi.cast("uint16_t*", st + ST_MODE_OFF)[0] or ffi.cast("uint32_t*", st + ST_MODE_OFF)[0]
-		local uid = ffi.cast("uint32_t*", st + ST_UID_OFF)[0]
-		ok = bit.band(mode, S_IFMT) == S_IFDIR and uid == C.geteuid() and bit.band(mode, 63) == 0
+-- Recover a directory whose owner bits prevent a readable open.
+local function open_inaccessible_dir(dir, st)
+	if jit.os == "Linux" then
+		local O_PATH, AT_EMPTY_PATH = 0x200000, 0x1000
+		local fd = C.open(dir, bit.bor(DIR_FLAGS, O_PATH))
+		if fd < 0 then return -1 end
+		local opened = -1
+		if C.fstat(fd, st) == 0 and owned_dir(st) and C.fchmodat(fd, "", STATE_DIR_MODE, AT_EMPTY_PATH) == 0 then
+			opened = C.openat(fd, ".", O_DIRECTORY)
+		end
+		C.close(fd)
+		return opened
 	end
-	if not ok then C.close(fd); return nil end
-	return fd
+	if not is_macos then return -1 end
+	-- macOS needs a pathname to repair mode 0000. Pin a parent whose entries
+	-- other users cannot replace (including a sticky /tmp).
+	local parent_path, leaf = dir:match("^(.*)/([^/]+)$")
+	if not parent_path then parent_path, leaf = ".", dir
+	elseif parent_path == "" then parent_path = "/" end
+	local parent = C.open(parent_path, O_DIRECTORY)
+	if parent < 0 then return -1 end
+	local opened = -1
+	if C.fstat(parent, st) == 0 and (stat_uid(st) == 0 or stat_uid(st) == C.geteuid())
+		and (bit.band(stat_mode(st), 18) == 0 or bit.band(stat_mode(st), 512) ~= 0)
+		and C.fstatat(parent, leaf, st, AT_SYMLINK_NOFOLLOW) == 0 and owned_dir(st)
+		and C.fchmodat(parent, leaf, STATE_DIR_MODE, AT_SYMLINK_NOFOLLOW) == 0 then
+		opened = C.openat(parent, leaf, DIR_FLAGS)
+	end
+	C.close(parent)
+	return opened
 end
 
--- Create-or-open a file in the open private directory `dfd` (0600, never through
--- a symlink). macOS sometimes fails openat(O_CREAT) with ENOENT while other
--- processes create the same new file (seen with 24 concurrent first calls), so
--- ENOENT is retried a few times. Returns the fd, or -1.
-local ENOENT, CREATE_ATTEMPTS = 2, 4
-local function create_state_file(dfd, name)
+-- Open a real directory owned by the effective user and restore mode 0700.
+-- The fd anchors mode repairs and subsequent openat() calls. Caller closes it.
+function M.open_private_dir(dir)
+	local fd = C.open(dir, DIR_FLAGS)
+	if fd < 0 and ffi.errno() == ENOENT then
+		M.ensure_dir(dir)
+		fd = C.open(dir, DIR_FLAGS)
+	end
+	local st = ffi.new("uint8_t[256]")
+	if fd < 0 and ffi.errno() == EACCES then fd = open_inaccessible_dir(dir, st) end
+	if fd < 0 then return nil end
+	if C.fstat(fd, st) == 0 and owned_dir(st)
+		and (bit.band(stat_mode(st), 0xFFF) == STATE_DIR_MODE or C.fchmod(fd, STATE_DIR_MODE) == 0) then return fd end
+	C.close(fd)
+	return nil
+end
+
+-- Verify an existing entry independently of the directory's current mode.
+-- O_NONBLOCK lets us reject FIFOs without waiting on them. Retry transient
+-- macOS ENOENT when creating a file concurrently.
+local CREATE_ATTEMPTS = 4
+local O_NONBLOCK = is_macos and 0x0004 or 0x800
+local CREATE_RW = bit.bor(O_CREAT, O_RDWR)
+local function open_state_file(dfd, name, flags)
 	local fd = -1
 	for _ = 1, CREATE_ATTEMPTS do
-		fd = C.openat(dfd, name, bit.bor(O_CREAT, O_RDWR, O_NOFOLLOW), ffi.new("int", 384))   -- 0600
-		if fd >= 0 or ffi.errno() ~= ENOENT then break end
+		fd = C.openat(dfd, name, bit.bor(flags, O_NOFOLLOW, O_NONBLOCK), ffi.new("int", 384))   -- 0600
+		if fd >= 0 or bit.band(flags, O_CREAT) == 0 or ffi.errno() ~= ENOENT then break end
 	end
-	return fd
+	if fd < 0 then return -1 end
+	local st = ffi.new("uint8_t[256]")
+	if C.fstat(fd, st) == 0 then
+		local links = is_macos and ffi.cast("uint16_t*", st + 6)[0]
+			or (jit.arch == "arm64" and ffi.cast("uint32_t*", st + 20)[0] or ffi.cast("uint64_t*", st + 16)[0])
+		local mode = stat_mode(st)
+		if bit.band(mode, S_IFMT) == S_IFREG and stat_uid(st) == C.geteuid() and links == 1
+			and bit.band(mode, 18) == 0 then return fd end
+	end
+	C.close(fd)
+	return -1
 end
 
 -- ----- the remembered state directory name (Linux, macOS) -----
 local POINTER, POINTER_TMP, POINTER_LOCK = "state-dir", "state-dir.tmp", "state-dir.lock"
-local O_WRONLY, O_TRUNC = 0x0001, is_macos and 0x0400 or 0x0200
+local O_WRONLY = 0x0001
 
 -- Where the state directory's name is remembered: UUIDV7_STATE_HOME, else
 -- ~/.local/state/uuidv7 with ~ from the account database (getpwuid), not $HOME.
@@ -320,7 +379,7 @@ end
 
 -- The remembered name, if it is exactly /tmp/uuidv7-<uid>-<32 lowercase hex>.
 local function read_pointer(hfd, uid)
-	local fd = C.openat(hfd, POINTER, O_NOFOLLOW, ffi.new("int", 0))
+	local fd = open_state_file(hfd, POINTER, 0)
 	if fd < 0 then return nil end
 	local buf = ffi.new("char[128]")
 	local n = C.read(fd, buf, 128)
@@ -333,22 +392,21 @@ end
 -- reboot), or "taken" when something else is there: another user's directory, a
 -- symlink or a file. Permissions are left to open_private_dir.
 local function claim_dir(path)
-	local function open_dir() return C.open(path, bit.bor(O_DIRECTORY, O_NOFOLLOW), ffi.new("int", 0)) end
-	local fd = open_dir()
-	if fd < 0 and ffi.errno() == ENOENT then C.mkdir(path, STATE_DIR_MODE); fd = open_dir() end
-	if fd < 0 then return "taken" end
 	local st = ffi.new("uint8_t[256]")
-	local ours = C.fstat(fd, st) == 0 and ffi.cast("uint32_t*", st + ST_UID_OFF)[0] == C.geteuid()
-	C.close(fd)
-	return ours and "ours" or "taken"
+	local rc = C.lstat(path, st)
+	if rc < 0 and ffi.errno() == ENOENT then
+		C.mkdir(path, STATE_DIR_MODE)
+		rc = C.lstat(path, st)
+	end
+	return rc == 0 and owned_dir(st) and "ours" or "taken"
 end
 
 -- Remember `path` atomically: write a temporary file, then rename it into place.
 local function write_pointer(hfd, path)
-	local fd = C.openat(hfd, POINTER_TMP, bit.bor(O_CREAT, O_WRONLY, O_TRUNC, O_NOFOLLOW), ffi.new("int", 384))   -- 0600
+	local fd = open_state_file(hfd, POINTER_TMP, bit.bor(O_CREAT, O_WRONLY))
 	if fd < 0 then return false end
 	local text = path .. "\n"
-	local ok = C.write(fd, text, #text) == #text
+	local ok = C.ftruncate(fd, 0) == 0 and C.write(fd, text, #text) == #text
 	C.close(fd)
 	return ok and C.renameat(hfd, POINTER_TMP, hfd, POINTER) == 0
 end
@@ -369,7 +427,7 @@ local function remembered_state_dir()
 	end
 	local dir = read_pointer(hfd, uid)
 	if dir and claim_dir(dir) == "ours" then C.close(hfd); return dir end
-	local lfd = create_state_file(hfd, POINTER_LOCK)
+	local lfd = open_state_file(hfd, POINTER_LOCK, CREATE_RW)
 	if lfd < 0 then C.close(hfd); return nil, "cannot lock " .. home .. "/" .. POINTER_LOCK end
 	C.flock(lfd, C.LOCK_EX)
 	dir = read_pointer(hfd, uid)
@@ -409,6 +467,23 @@ function M.state_file(name)
 	return dir and (dir .. "/" .. name)
 end
 
+-- Verify an existing per-user socket independently of the directory's mode.
+function M.user_socket_path()
+	local dir = M.state_dir()
+	if not dir then return "" end
+	if not is_windows then
+		local dfd = M.open_private_dir(dir)
+		if not dfd then return "" end
+		local st = ffi.new("uint8_t[256]")
+		local rc = C.fstatat(dfd, "uuidv7.sock", st, AT_SYMLINK_NOFOLLOW)
+		local usable = rc == 0 and bit.band(stat_mode(st), S_IFMT) == S_IFSOCK and stat_uid(st) == C.geteuid()
+			or (rc < 0 and ffi.errno() == ENOENT)
+		C.close(dfd)
+		if not usable then return "" end
+	end
+	return dir .. "/uuidv7.sock"
+end
+
 -- Small text files in the private state directory (for example the system
 -- service refusal count). Read returns nil when absent or unreadable; write
 -- reports success. Both refuse a state directory that is not private.
@@ -421,7 +496,7 @@ function M.read_state_text(name)
 	end
 	local dfd = M.open_private_dir(dir)
 	if not dfd then return nil end
-	local fd = C.openat(dfd, name, O_NOFOLLOW, ffi.new("int", 0))
+	local fd = open_state_file(dfd, name, 0)
 	C.close(dfd)
 	if fd < 0 then return nil end
 	local buf = ffi.new("char[64]")
@@ -439,7 +514,7 @@ function M.write_state_text(name, text)
 	end
 	local dfd = M.open_private_dir(dir)
 	if not dfd then return false end
-	local fd = create_state_file(dfd, name)
+	local fd = open_state_file(dfd, name, CREATE_RW)
 	C.close(dfd)
 	if fd < 0 then return false end
 	C.ftruncate(fd, 0)
@@ -581,7 +656,7 @@ function FsCounter:locked(fn)
 	local fd = -1
 	local dfd = self.dir and M.open_private_dir(self.dir)
 	if dfd then
-		fd = create_state_file(dfd, "sequence")
+		fd = open_state_file(dfd, "sequence", CREATE_RW)
 		C.close(dfd)
 	end
 	local mem = MemoryCounter:new()
@@ -664,7 +739,7 @@ function M.new_counter(backend)
 	error("uuidv7_core: unknown counter backend " .. tostring(backend))
 end
 
--- Pure RFC 9562 layout: 16 bytes (1-indexed table) from an effective epoch
+-- Project UUIDv7 layout: 16 bytes (1-indexed table) from an effective epoch
 -- nanosecond and a 54-bit counter. 48-bit unix_ts_ms, version 7, the 20-bit
 -- sub-millisecond nanosecond split across rand_a (12) and rand_b (8), variant 10,
 -- then the counter in the low 54 bits of rand_b.

@@ -4,7 +4,7 @@ const std = @import("std");
 //   lib/libuuidv7.a                    static C ABI library (linked into the CLI)
 //   lib/libuuidv7.{so,dylib}, bin/uuidv7.dll   shared C ABI library (LuaJIT FFI oracle tests)
 //   include/uuidv7.h                   the C ABI header
-//   bin/uuidv7z[.exe]                  C CLI that calls the core only through the C ABI
+//   bin/uuidv7[.exe]                   C CLI that calls the core only through the C ABI
 pub fn build(b: *std.Build) void {
 	const target = b.standardTargetOptions(.{});
 	const optimize = b.option(std.builtin.OptimizeMode, "optimize", "Optimization mode (default: ReleaseFast)") orelse .ReleaseFast;
@@ -48,6 +48,7 @@ pub fn build(b: *std.Build) void {
 		// Debug builds announce themselves on stderr (muted by MUTE_DEBUG_STATUS).
 		.flags = if (optimize == .Debug) c_flags ++ &[_][]const u8{"-DUUIDV7Z_DEBUG_BUILD=1"} else c_flags,
 	});
+	cli_module.addCSourceFile(.{ .file = b.path("c/uuidv7_daemon.c"), .flags = c_flags });
 	cli_module.linkLibrary(static_lib);
 	if (is_windows) {
 		cli_module.linkSystemLibrary("bcrypt", .{});
@@ -55,7 +56,8 @@ pub fn build(b: *std.Build) void {
 		cli_module.linkSystemLibrary("shell32", .{});
 		cli_module.linkSystemLibrary("advapi32", .{});
 	}
-	const cli = b.addExecutable(.{ .name = "uuidv7z", .root_module = cli_module });
+	cli_module.addCSourceFile(.{ .file = b.path("c/uuidv7_daemon_protocol.c"), .flags = c_flags });
+	const cli = b.addExecutable(.{ .name = "uuidv7", .root_module = cli_module });
 	b.installArtifact(cli);
 
 	const unit_tests = b.addTest(.{ .root_module = b.createModule(.{

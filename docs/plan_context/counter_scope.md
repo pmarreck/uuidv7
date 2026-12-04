@@ -126,8 +126,9 @@ AppData folder.
   the remembered path exists but is not a directory owned by this user (another
   user created it after a reboot, or planted a symlink or file), a new name is
   chosen and remembered. The lost state was gone anyway, since the directory had
-  been removed. A directory of this user's own with group or other access is not
-  replaced: that is an error, as before.
+  been removed. If a directory owned by this user has a different mode, the
+  client restores it to 0700 in place. The directory storing the pointer follows
+  the same rule.
 - Choosing a name (none remembered, or replacing a squatted one) happens under
   `flock` on `state-dir.lock` beside `state-dir`, re-reading the name after the
   lock is taken, and the new name is written to a temporary file and renamed into

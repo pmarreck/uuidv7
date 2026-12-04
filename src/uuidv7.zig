@@ -1,4 +1,5 @@
-//! Pure UUIDv7 core (RFC 9562), a port of lib/uuidv7_core.lua. No I/O, no clock,
+//! Pure UUIDv7 core with the project's nanosecond layout, a port of
+//! lib/uuidv7_core.lua. No I/O, no clock,
 //! no allocation: callers supply the time, the random seed and the stored counter
 //! state, so the same inputs always give the same bytes (the property the LuaJIT
 //! differential oracle checks).
@@ -22,7 +23,7 @@ pub const State = struct { nanotime: i64, counter: u64 };
 
 pub const Step = struct { state: State, kind: Kind, used_random: bool };
 
-/// Monotonic counter state transition (RFC 9562 Method 3 plus a 54-bit counter):
+/// Monotonic counter state transition for the project's 54-bit counter:
 /// a newer tick reseeds the counter from `random`; the same tick or a clock that
 /// stepped backward freezes time and increments; counter overflow borrows the
 /// next nanosecond. Explicit (static) timestamps never borrow time. `random` is
@@ -45,8 +46,8 @@ pub fn advance(stored: ?State, current_ns: i64, is_static: bool, random: u64) St
 	return .{ .state = .{ .nanotime = s.nanotime, .counter = ctr }, .kind = kind, .used_random = false };
 }
 
-/// RFC 9562 byte layout for an effective epoch nanosecond (domain: 0..INT64_MAX)
-/// and a 54-bit counter.
+/// Project byte layout for an effective epoch nanosecond (domain: 0..INT64_MAX)
+/// and a 54-bit counter. The 20-bit fraction exceeds RFC 9562's 12-bit limit.
 pub fn encode(ns: i64, counter: u64) [16]u8 {
 	const ms: u64 = @bitCast(@divTrunc(ns, ns_per_ms));
 	const sub: u64 = @bitCast(@rem(ns, ns_per_ms));

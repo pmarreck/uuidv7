@@ -7,6 +7,13 @@
   };
 
   outputs = { self, nixpkgs, flake-utils }:
+    let
+      selection = builtins.readFile ./CANONICAL_IMPL;
+      canonical =
+        if selection == "zig" || selection == "zig\n" then "zig"
+        else if selection == "luajit" || selection == "luajit\n" then "luajit"
+        else throw "CANONICAL_IMPL must contain zig or luajit";
+    in
     {
       # services.uuidv7.enable = true runs the machine-wide service (Linux, systemd).
       nixosModules.default = import ./nix/module.nix { inherit self; };
@@ -21,7 +28,7 @@
         # Zig 0.16 builds the pure core, its C ABI library and the uuidv7z C CLI.
         zig = pkgs.zig_0_16;
 
-        uuidv7 = pkgs.stdenv.mkDerivation {
+        luaCli = pkgs.stdenv.mkDerivation {
           pname = "uuidv7";
           version = "0.2.0";
           src = ./.;
@@ -60,32 +67,41 @@
 
         zigSource = pkgs.lib.fileset.toSource {
           root = ./.;
-          fileset = pkgs.lib.fileset.unions [ ./build.zig ./build.zig.zon ./src ./include ./c ];
+          fileset = pkgs.lib.fileset.unions [ ./build.zig ./build.zig.zon ./src ./include ./c ./contrib/systemd ];
         };
         # uuidv7z: Zig core + C ABI library + C CLI, built by build.zig.
-        mkUuidv7z = profile: pkgs.stdenv.mkDerivation {
-          pname = "uuidv7z";
+        mkZigCli = profile: target: pkgs.stdenv.mkDerivation {
+          pname = "uuidv7-zig";
           version = "0.2.0";
           src = zigSource;
           nativeBuildInputs = [ zig ];
           dontConfigure = true;
           dontInstall = true;
+          dontStrip = target != zigTarget;
+          dontPatchELF = target != zigTarget;
           buildPhase = ''
             runHook preBuild
             export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
             ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "unset NIX_CFLAGS_COMPILE NIX_LDFLAGS"}
-            zig build -Doptimize=${profile} -Dtarget=${zigTarget} --prefix "$out"
+            zig build -Doptimize=${profile} -Dtarget=${target} --prefix "$out"
+            ${pkgs.lib.optionalString (pkgs.lib.hasSuffix "-linux-musl" target) ''
+              mkdir -p "$out/lib/systemd/system"
+              cp contrib/systemd/uuidv7.{socket,service} "$out/lib/systemd/system/"
+              substituteInPlace "$out/lib/systemd/system/uuidv7.service" \
+                --replace-fail /usr/local/bin/uuidv7 "$out/bin/uuidv7"
+            ''}
             runHook postBuild
           '';
           meta = with pkgs.lib; {
             description = "RFC 9562 UUIDv7: pure Zig core, C ABI library and C CLI";
             license = licenses.mit;
             platforms = platforms.unix;
-            mainProgram = "uuidv7z";
+            mainProgram = "uuidv7";
           };
         };
-        uuidv7z = mkUuidv7z "ReleaseFast";
-        uuidv7zDebug = mkUuidv7z "Debug";
+        zigCli = mkZigCli "ReleaseFast" zigTarget;
+        zigCliDebug = mkZigCli "Debug" zigTarget;
+        defaultCli = if canonical == "zig" then zigCli else luaCli;
         zigTests = pkgs.runCommand "uuidv7z-unit-tests" { nativeBuildInputs = [ zig ]; } ''
           export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
           cd ${zigSource}
@@ -103,8 +119,8 @@
         fullTests = pkgs.runCommand "uuidv7-test" {
           nativeBuildInputs = runtimeTools ++ testTools
             ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.systemd ];
-          UUIDV7Z = "${uuidv7z}/bin/uuidv7z";
-          UUIDV7_ZIG_LIB = "${uuidv7z}/lib/libuuidv7${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+          UUIDV7Z = "${zigCli}/bin/uuidv7";
+          UUIDV7_ZIG_LIB = "${zigCli}/lib/libuuidv7${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
           uuidv7zUnitTests = zigTests;
         } ''
             cp -r ${./.} work
@@ -122,10 +138,12 @@
             touch $out
         '';
       in pkgs.lib.recursiveUpdate {
-        packages.default = uuidv7;
-        packages.uuidv7 = uuidv7;
-        packages.uuidv7z = uuidv7z;
-        packages.uuidv7z-debug = uuidv7zDebug;
+        packages.default = defaultCli;
+        packages.uuidv7 = defaultCli;
+        packages.uuidv7-zig = zigCli;
+        packages.uuidv7-zig-debug = zigCliDebug;
+        packages.uuidv7-luajit = luaCli;
+        packages.uuidv7-zig-mswin-amd64 = mkZigCli "ReleaseFast" "x86_64-windows-gnu";
         packages.uuidv7-test = fullTests;
         checks.uuidv7-test = fullTests;
         checks.uuidv7z-unit = zigTests;

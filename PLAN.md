@@ -34,6 +34,9 @@ Open work in priority order. Completed items: [docs/PLAN_LOG.md](docs/PLAN_LOG.m
 - [ ] Windows aarch64 runtime verification (needs a reachable ARM64 Windows host; compile + header check only so far)
 - [ ] Linux aarch64 on real hardware (QEMU user-mode: Zig unit tests + uuidv7z CLI differential pass, 2026-10-06 18:10 EDT); LuaJIT side not run there
 
+## Deferred
+- [ ] Add full RFC 9562 UUIDv7 compliance and define how to identify and decode values from the current nanosecond layout (owner hold 2026-12-04; context: CODE_REVIEW.md)
+
 ## Conditional
 - [ ] If uuidv7z gains batch output or a many-UUIDs-per-process library API: seed randomz's BLAKE3 DRBG once from OS entropy instead of a syscall per new tick (sibling-Zig import; mind fork duplication)
 

@@ -28,7 +28,7 @@ local state = run .. "/state"
 sh.execute("mkdir -p '" .. state .. "' && chmod 700 '" .. state .. "'")
 local seqf = state .. "/sequence"
 local sock = run .. "/d.sock"
-local exe = self_dir .. "/../bin/uuidv7"
+local exe = os.getenv("UUIDV7_DAEMON_EXE") or self_dir .. "/../bin/uuidv7"
 local libp = self_dir .. "/../lib/?.lua;;"
 local env = string.format("env UUIDV7_STATE_DIR=%q UUIDV7_SOCK=%q UUIDV7_LOG=%q LUA_PATH=%q UUIDV7_SILENCE_INSECURE_RANDOM=1",
 	state, sock, run .. "/d.log", libp)

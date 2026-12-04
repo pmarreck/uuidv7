@@ -28,7 +28,7 @@ local base = (os.getenv("TMPDIR") or os.getenv("TEMP") or "/tmp"):gsub("/+$", ""
 local run = base .. "/uuidv7_svctest_" .. tostring(os.time())
 local state = run .. "/state"
 sh.execute(string.format("mkdir -p '%s' && chmod 700 '%s'", state, state))
-local exe = self_dir .. "/../bin/uuidv7"
+local exe = os.getenv("UUIDV7_DAEMON_EXE") or self_dir .. "/../bin/uuidv7"
 local libp = self_dir .. "/../lib/?.lua;;"
 local logf = run .. "/d.log"
 
@@ -110,7 +110,7 @@ local function body()
 	-- until it is usable again. The daemon reports each switch to unusable once,
 	-- not each request.
 	if is_windows then
-		io.write("n/a: state directory going bad at run time (POSIX modes)\n")
+		io.write("n/a: state file going bad at run time (POSIX symlinks)\n")
 	else
 		local good = run .. "/flaky"
 		sh.execute(string.format("mkdir -p '%s' && chmod 700 '%s'", good, good))
@@ -120,17 +120,31 @@ local function body()
 		handles[#handles + 1] = { h = h4, sock = s4 }
 		local up = wait_for(h4, "UUIDV7-LISTENING")
 		handles[#handles].pid = pid_of(s4)
+		assert(sh.execute(string.format("chmod 0000 %q", good)))
+		local repaired = client.oneshot(s4, "") or ""
+		ok("running daemon repairs state directory permissions and serves a UUID",
+			up and is_uuid(repaired) and sh.execute(string.format(
+				'test "$(stat -c %%a %q 2>/dev/null || stat -f %%Lp %q)" = 700', good, good)))
+
 		local function errors() return select(2, (read_file(e4) or ""):gsub("error: cannot use the counter state in ", "")) end
+		local sequence, saved = good .. "/sequence", good .. "/sequence.saved"
+		local usable = true
 		local seen = {}
-		for _, mode in ipairs({ "700", "777", "777", "700", "777" }) do
-			sh.execute(string.format("chmod %s '%s'", mode, good))
+		for _, want_usable in ipairs({ true, false, false, true, false }) do
+			if usable and not want_usable then
+				assert(os.rename(sequence, saved))
+				assert(sh.execute(string.format("ln -s %q %q", saved, sequence)))
+			elseif not usable and want_usable then
+				assert(os.rename(saved, sequence))
+			end
+			usable = want_usable
 			local resp = client.oneshot(s4, "") or ""
 			local what = is_uuid(resp) and "uuid" or (resp:match("^ERR [^\n]*counter state") and "ERR" or ("?" .. resp))
-			seen[#seen + 1] = mode .. ":" .. what .. ":" .. errors()
+			seen[#seen + 1] = what .. ":" .. errors()
 		end
-		sh.execute(string.format("chmod 700 '%s'", good))
+		assert(os.rename(saved, sequence))
 		ok("state file unusable at run time: ERR, never a UUID; reported once per switch",
-			up and table.concat(seen, " ") == "700:uuid:0 777:ERR:1 777:ERR:1 700:uuid:1 777:ERR:2", table.concat(seen, " "))
+			up and table.concat(seen, " ") == "uuid:0 ERR:1 ERR:1 uuid:1 ERR:2", table.concat(seen, " "))
 	end
 
 	-- 4. LISTEN_FDS meant for another process (LISTEN_PID mismatch) is ignored.
@@ -158,7 +172,7 @@ local function body()
 	for _, v in ipairs({ "UUIDV7_SOCK", "UUIDV7_STATE_DIR", "UUIDV7_LOG", "LUA_PATH", "UUIDV7_SILENCE_INSECURE_RANDOM" }) do
 		pass = pass .. " -E " .. v
 	end
-	local ha = sh.popen(string.format("exec env %s %q -l %q%s luajit %q --daemon --service 2>&1",
+	local ha = sh.popen(string.format("exec env %s %q -l %q%s %q --daemon --service 2>&1",
 		denv(asock), ssa, asock, pass, exe), "r")
 	handles[#handles + 1] = { h = ha, sock = asock }
 	ok("systemd-socket-activate listens", wait_for(ha, "Listening on"))

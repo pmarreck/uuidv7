@@ -7,20 +7,6 @@ local net = require("uuidv7_net")     -- sockets + sleep, POSIX or Winsock
 
 local M = {}
 
--- The per-user daemon socket: uuidv7.sock in the per-user state directory (see
--- core.state_dir). On POSIX a state directory that is not private to this user
--- yields "" (no daemon), so a socket planted by someone else is never used.
-local function user_path()
-	local dir = core.state_dir()
-	if not dir then return "" end
-	if not net.is_windows then
-		local dfd = core.open_private_dir(dir)
-		if not dfd then return "" end
-		ffi.C.close(dfd)
-	end
-	return dir .. "/uuidv7.sock"
-end
-
 -- Which daemon socket to use, in discovery order: $UUIDV7_SOCK ("env"); the
 -- installed system service's socket when its file exists and it is trusted
 -- (core.trusted_socket) ("system"); else the per-user daemon socket ("user").
@@ -35,7 +21,7 @@ function M.resolve_socket()
 		if trusted then return sys, "system" end
 		warning = "ignoring the system socket at " .. sys .. ": " .. why
 	end
-	return user_path(), "user", warning
+	return core.user_socket_path(), "user", warning
 end
 local function default_path() return (M.resolve_socket()) end
 M.default_path = default_path

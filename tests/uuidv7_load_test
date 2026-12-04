@@ -40,7 +40,7 @@ trap 'env UUIDV7_SOCK="$sock" uuidv7 --api +++ >/dev/null 2>&1; rm-safe "$run" >
 # --- start the daemon; block (no sleep) on its readiness line via a coproc pipe.
 # The daemon only ever writes "UUIDV7-LISTENING" to stdout (logs go to the file), so
 # leaving the rest of its stdout unread never fills the buffer.
-coproc DAEMON { env UUIDV7_SOCK="$sock" UUIDV7_LOG="$logf" uuidv7 --daemon 2>"$derr"; }
+coproc DAEMON { env UUIDV7_SOCK="$sock" UUIDV7_LOG="$logf" "${UUIDV7_DAEMON_EXE:-uuidv7}" --daemon 2>"$derr"; }
 ready=fail
 while IFS= read -r line <&"${DAEMON[0]}"; do
 	[[ "$line" == UUIDV7-LISTENING* ]] && { ready=ok; break; }

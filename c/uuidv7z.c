@@ -1,18 +1,18 @@
 /*
- * uuidv7z: C CLI over the pure Zig UUIDv7 core, using only the C ABI in
+ * uuidv7: C CLI over the pure Zig UUIDv7 core, using only the C ABI in
  * uuidv7.h. This file owns all I/O (clock, OS randomness, the locked counter
  * state file, the daemon socket, argv/env, stdout/stderr); every decision about
  * bits, parsing, ordering and daemon retries is made by the core. Behavior
- * mirrors the LuaJIT `uuidv7` CLI, which alone can run the daemon (--daemon,
- * --api) and has --test; uuidv7z is a client of a running daemon.
+ * mirrors the portable LuaJIT CLI. Both use the same daemon protocol and state.
  */
 #if defined(__linux__)
-#define _DEFAULT_SOURCE
+#define _GNU_SOURCE
 #elif defined(__APPLE__)
 #define _DARWIN_C_SOURCE
 #endif
 
 #include "uuidv7.h"
+#include "uuidv7_daemon.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,7 +44,7 @@
 #endif
 #endif
 
-#define PROG "uuidv7z"
+#define PROG "uuidv7"
 #define STATE_FILE "sequence"
 #define MAX_STATE_PATH 1024
 
@@ -73,7 +73,7 @@ static _Noreturn void die(const char *msg) {
 /* ---- clock ---- */
 
 /* Current wall-clock time in Unix epoch nanoseconds (100 ns ticks on Windows). */
-static int64_t now_ns(void) {
+int64_t uuidv7_now_ns(void) {
 #ifdef _WIN32
 	FILETIME ft;
 	GetSystemTimePreciseAsFileTime(&ft);
@@ -101,18 +101,19 @@ static int os_random(uint8_t *buf, size_t len) {
 
 /* 64 random bits for the counter seed; a loud, mute-able insecure fallback
  * (splitmix64 of the clock) only if the OS CSPRNG fails, as in the LuaJIT CLI. */
-static uint64_t random_u64(void) {
+static uint64_t random_u64(int *insecure) {
 	uint8_t b[8];
 	if (os_random(b, sizeof b)) {
 		uint64_t v = 0;
 		for (size_t i = 0; i < sizeof b; i++) v = (v << 8) | b[i];
 		return v;
 	}
+	if (insecure) *insecure = 1;
 	if (!getenv("UUIDV7_SILENCE_INSECURE_RANDOM"))
 		fputs("\x1b[31m" PROG " WARNING: no secure RNG available (the OS random source failed); "
 			"falling back to a clock-seeded generator, which is NOT cryptographically secure. "
 			"Set UUIDV7_SILENCE_INSECURE_RANDOM=1 to mute this warning.\x1b[0m\n", stderr);
-	uint64_t z = (uint64_t)now_ns() + 0x9E3779B97F4A7C15ULL;
+	uint64_t z = (uint64_t)uuidv7_now_ns() + 0x9E3779B97F4A7C15ULL;
 	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
 	z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
 	return z ^ (z >> 31);
@@ -126,7 +127,7 @@ static char *dup_str(const char *s) {
 	return strcpy(p, s);
 }
 
-/* Why state_dir() returned NULL. */
+/* Why uuidv7_state_dir() returned NULL. */
 static char state_dir_why[MAX_STATE_PATH + 160];
 #ifndef _WIN32
 static char *remembered_state_dir(void);
@@ -139,7 +140,7 @@ static char *remembered_state_dir(void);
  * <Local AppData>\Temp\uuidv7; $UUIDV7_STATE_DIR overrides it. Same lookup as
  * core.state_dir in the LuaJIT CLI. NULL (and state_dir_why) if there is none.
  * Caller frees. */
-static char *state_dir(void) {
+char *uuidv7_state_dir(void) {
 	const char *o = getenv("UUIDV7_STATE_DIR");
 	char buf[MAX_STATE_PATH];
 	if (o && *o) {
@@ -170,7 +171,7 @@ static char *state_dir(void) {
 
 /* Create `dir` and its missing ancestors (0700 on POSIX; Windows directories
  * inherit the per-user Local AppData ACL). Existing directories are kept. */
-static void ensure_dir(const char *dir) {
+void uuidv7_ensure_dir(const char *dir) {
 	size_t len = strlen(dir);
 	char *buf = malloc(len + 1);
 	if (!buf) die(PROG ": out of memory\n");
@@ -194,37 +195,80 @@ static void ensure_dir(const char *dir) {
 }
 
 #ifndef _WIN32
-/* Create `dir` if needed and open it; -1 unless it is a real directory (not a
- * symlink) owned by the effective user with no group or other permissions. /tmp
- * is shared, so anyone could create the name first. The fd anchors openat(), so
- * the checked directory is the one used. */
-static int open_private_dir(const char *dir) {
-	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-	if (fd < 0) {
-		ensure_dir(dir);
-		fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-	}
+/* Recover a directory whose owner bits prevent a readable open. */
+static int open_inaccessible_dir(const char *dir) {
+#if defined(__linux__)
+	int fd = open(dir, O_PATH | O_DIRECTORY | O_NOFOLLOW);
 	if (fd < 0) return -1;
 	struct stat st;
-	if (fstat(fd, &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077) != 0) {
-		close(fd);
-		return -1;
+	int opened = -1;
+	if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid()) {
+		/* An O_PATH fd pins the directory but cannot be used with fchmod. */
+		if (fchmodat(fd, "", 0700, AT_EMPTY_PATH) == 0)
+			opened = openat(fd, ".", O_RDONLY | O_DIRECTORY);
 	}
-	return fd;
+	close(fd);
+	return opened;
+#elif defined(__APPLE__)
+	/* macOS needs a pathname to repair mode 0000. Pin a parent whose entries
+	 * other users cannot replace (including a sticky /tmp). */
+	char *parent_path = dup_str(dir);
+	char *slash = strrchr(parent_path, '/');
+	const char *leaf = slash ? dir + (slash - parent_path) + 1 : dir;
+	if (slash) *slash = 0;
+	int parent = open(slash ? (*parent_path ? parent_path : "/") : ".", O_RDONLY | O_DIRECTORY);
+	free(parent_path);
+	if (parent < 0) return -1;
+	struct stat st;
+	int opened = -1;
+	if (fstat(parent, &st) == 0 && (st.st_uid == 0 || st.st_uid == geteuid()) &&
+		((st.st_mode & 022) == 0 || (st.st_mode & S_ISVTX)) &&
+		fstatat(parent, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+		S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
+		fchmodat(parent, leaf, 0700, AT_SYMLINK_NOFOLLOW) == 0) {
+		opened = openat(parent, leaf, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+	}
+	close(parent);
+	return opened;
+#else
+	(void)dir;
+	return -1;
+#endif
+}
+
+/* Open a real directory owned by the effective user. The fd anchors both the
+ * mode repair and subsequent openat() calls. */
+static int open_private_dir(const char *dir) {
+	int fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+	if (fd < 0 && errno == ENOENT) {
+		uuidv7_ensure_dir(dir);
+		fd = open(dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+	}
+	if (fd < 0 && errno == EACCES) fd = open_inaccessible_dir(dir);
+	if (fd < 0) return -1;
+	struct stat st;
+	if (fstat(fd, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
+		((st.st_mode & 07777) == 0700 || fchmod(fd, 0700) == 0)) return fd;
+	close(fd);
+	return -1;
 }
 
 #define STATE_CREATE_ATTEMPTS 4
-/* Create-or-open `name` in the open private directory `dfd` (0600, never through
- * a symlink). macOS sometimes fails openat(O_CREAT) with ENOENT while other
- * processes create the same new file (seen with 24 concurrent first calls), so
- * ENOENT is retried a few times. Returns the fd, or -1. */
-static int create_state_file(int dfd, const char *name) {
+/* Verify an existing entry independently of the directory's current mode.
+ * O_NONBLOCK lets us reject FIFOs without waiting on them. Retry transient
+ * macOS ENOENT when creating a file concurrently. */
+static int open_state_file(int dfd, const char *name, int flags) {
 	int fd = -1;
 	for (int attempt = 0; attempt < STATE_CREATE_ATTEMPTS; attempt++) {
-		fd = openat(dfd, name, O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
-		if (fd >= 0 || errno != ENOENT) break;
+		fd = openat(dfd, name, flags | O_NOFOLLOW | O_NONBLOCK, 0600);
+		if (fd >= 0 || !(flags & O_CREAT) || errno != ENOENT) break;
 	}
-	return fd;
+	if (fd < 0) return -1;
+	struct stat st;
+	if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+		st.st_nlink == 1 && (st.st_mode & 022) == 0) return fd;
+	close(fd);
+	return -1;
 }
 
 /* ---- the remembered state directory name (Linux, macOS) ---- */
@@ -238,8 +282,8 @@ static int create_state_file(int dfd, const char *name) {
  * NULL if there is no home directory. Caller frees. */
 static char *state_home(void) {
 	char buf[MAX_STATE_PATH];
-	const char *o = getenv("UUIDV7_STATE_HOME");
-	if (o && *o) snprintf(buf, sizeof buf, "%s", o);
+	const char *override = getenv("UUIDV7_STATE_HOME");
+	if (override && *override) snprintf(buf, sizeof buf, "%s", override);
 	else {
 		struct passwd *pw = getpwuid(geteuid());
 		if (!pw || !pw->pw_dir || !*pw->pw_dir) return NULL;
@@ -254,7 +298,7 @@ static char *state_home(void) {
  * hex> (with an optional newline). Returns 1 if so. */
 static int read_pointer(int hfd, char *out, size_t cap) {
 	char text[128], prefix[64];
-	int fd = openat(hfd, STATE_POINTER, O_RDONLY | O_NOFOLLOW);
+	int fd = open_state_file(hfd, STATE_POINTER, O_RDONLY);
 	if (fd < 0) return 0;
 	ssize_t n = read(fd, text, sizeof text - 1);
 	close(fd);
@@ -274,24 +318,21 @@ static int read_pointer(int hfd, char *out, size_t cap) {
  * 0 when something else is there: another user's directory, a symlink or a
  * file. Permissions are left to open_private_dir. */
 static int claim_dir(const char *path) {
-	int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-	if (fd < 0 && errno == ENOENT) {
-		mkdir(path, 0700);
-		fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
-	}
-	if (fd < 0) return 0;
 	struct stat st;
-	int ours = fstat(fd, &st) == 0 && st.st_uid == geteuid();
-	close(fd);
-	return ours;
+	int rc = lstat(path, &st);
+	if (rc < 0 && errno == ENOENT) {
+		mkdir(path, 0700);
+		rc = lstat(path, &st);
+	}
+	return rc == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid();
 }
 
 /* Remember `path` atomically: write a temporary file, then rename it into place. */
 static int write_pointer(int hfd, const char *path) {
-	int fd = openat(hfd, STATE_POINTER_TMP, O_CREAT | O_WRONLY | O_TRUNC | O_NOFOLLOW, 0600);
+	int fd = open_state_file(hfd, STATE_POINTER_TMP, O_CREAT | O_WRONLY);
 	if (fd < 0) return 0;
 	size_t len = strlen(path);
-	int ok = write(fd, path, len) == (ssize_t)len && write(fd, "\n", 1) == 1;
+	int ok = ftruncate(fd, 0) == 0 && write(fd, path, len) == (ssize_t)len && write(fd, "\n", 1) == 1;
 	close(fd);
 	return ok && renameat(hfd, STATE_POINTER_TMP, hfd, STATE_POINTER) == 0;
 }
@@ -321,7 +362,7 @@ static char *remembered_state_dir(void) {
 		free(home);
 		return dup_str(dir);
 	}
-	int lfd = create_state_file(hfd, STATE_POINTER_LOCK);
+	int lfd = open_state_file(hfd, STATE_POINTER_LOCK, O_CREAT | O_RDWR);
 	int found = 0;
 	if (lfd >= 0 && flock(lfd, LOCK_EX) == 0) {
 		found = read_pointer(hfd, dir, sizeof dir) && claim_dir(dir);
@@ -330,7 +371,7 @@ static char *remembered_state_dir(void) {
 			uint8_t kind, used, bytes[UUIDV7_BYTES];
 			char hex[UUIDV7_COMPACT_LEN + 1];
 			size_t hex_len = 0;
-			if (uuidv7_advance(NULL, now_ns(), 0, random_u64(), &st, &kind, &used) != UUIDV7_OK ||
+			if (uuidv7_advance(NULL, uuidv7_now_ns(), 0, random_u64(NULL), &st, &kind, &used) != UUIDV7_OK ||
 				uuidv7_encode(st.nanotime, st.counter, bytes, sizeof bytes) != UUIDV7_OK ||
 				uuidv7_format(bytes, sizeof bytes, 0, hex, sizeof hex, &hex_len) != UUIDV7_OK) break;
 			hex[hex_len] = 0;
@@ -357,93 +398,116 @@ static char *remembered_state_dir(void) {
 
 /* ---- counter state: one exclusively locked file shared by all processes ---- */
 
-/* A UUID from a counter of this process's own would not be ordered with other
- * processes' UUIDs, so without the shared state file none is generated: exit 1
- * with the same text as the LuaJIT CLI. */
-static _Noreturn void die_unusable_state(const char *dir) {
-	if (!dir)
-		fprintf(stderr, PROG ": error: %s; no UUID generated, since it would not be ordered with other "
-			"processes' UUIDs\n", state_dir_why[0] ? state_dir_why : "no counter state directory found (set UUIDV7_STATE_DIR)");
-	else
-		fprintf(stderr, PROG ": error: cannot use the counter state in %s (it must be a private directory "
-			"owned by this user, with no symlinks); no UUID generated, since it would not be ordered "
-			"with other processes' UUIDs\n", dir);
-	exit(1);
+void uuidv7_state_error(char *error, size_t capacity, const char *dir) {
+	if (!dir) snprintf(error, capacity, "%s; no UUID generated, since it would not be ordered with other processes' UUIDs",
+		state_dir_why[0] ? state_dir_why : "no counter state directory found (set UUIDV7_STATE_DIR)");
+	else snprintf(error, capacity, "cannot use the counter state in %s (it must be a private directory "
+		"owned by this user, with no symlinks); no UUID generated, since it would not be ordered "
+		"with other processes' UUIDs", dir);
 }
 
-/* Read-modify-write of the stored state under an exclusive lock. Without a
- * usable state file, exits 1 (die_unusable_state). */
-static uuidv7_state next_state(int64_t current, int is_static) {
-	uuidv7_state stored, out;
-	uint8_t kind, used;
-	int have = 0;
-	char text[UUIDV7_STATE_TEXT_MAX + 16];
-	size_t text_len = 0;
-	uint64_t seed = random_u64();
-	char *dir = state_dir();
+static int build_batch(uuidv7_state *state, int has_state, const struct uuidv7_request *request,
+	char *output, struct uuidv7_batch_stats *stats) {
+	for (size_t i = 0; i < request->count; i++) {
+		uint8_t kind, used, bytes[UUIDV7_BYTES];
+		uuidv7_state next;
+		size_t len;
+		int64_t current = request->explicit_time ? request->time : uuidv7_now_ns();
+		const uuidv7_state *prior = has_state ? state : NULL;
+		if (uuidv7_advance(prior, current, request->explicit_time, 0, &next, &kind, &used) != UUIDV7_OK) return 0;
+		int insecure = 0;
+		if (used && uuidv7_advance(prior, current, request->explicit_time, random_u64(&insecure),
+			&next, &kind, &used) != UUIDV7_OK) return 0;
+		if (uuidv7_encode(next.nanotime, next.counter, bytes, sizeof bytes) != UUIDV7_OK ||
+			uuidv7_format(bytes, sizeof bytes, request->hyphens, output, UUIDV7_HYPHENATED_LEN, &len) != UUIDV7_OK) return 0;
+		if (stats) {
+			stats->same_ns += kind == UUIDV7_KIND_SAME_NS;
+			stats->rollback += kind == UUIDV7_KIND_ROLLBACK;
+			stats->ts_ahead += kind == UUIDV7_KIND_TS_AHEAD;
+			stats->insecure_rng += (unsigned)insecure;
+		}
+		output[len] = '\n';
+		output += len + 1;
+		*state = next;
+		has_state = 1;
+	}
+	return 1;
+}
+
 #ifdef _WIN32
-	/* FILE_ATTRIBUTE_TEMPORARY asks the cache manager to keep the file in memory. */
-	HANDLE h = INVALID_HANDLE_VALUE;
-	if (dir) {
-		char path[MAX_STATE_PATH];
-		snprintf(path, sizeof path, "%s/%s", dir, STATE_FILE);
-		for (int attempt = 0; attempt < 2 && h == INVALID_HANDLE_VALUE; attempt++) {
-			if (attempt) ensure_dir(dir);
-			h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
-				OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
-		}
-	}
-	if (h != INVALID_HANDLE_VALUE) {
-		OVERLAPPED ov;
-		memset(&ov, 0, sizeof ov);
-		if (LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &ov)) {
-			DWORD got = 0;
-			if (ReadFile(h, text, (DWORD)(sizeof text - 1), &got, NULL)) text_len = got;
-			have = uuidv7_state_decode(text, text_len, &stored) == UUIDV7_OK;
-			uuidv7_advance(have ? &stored : NULL, current, is_static, seed, &out, &kind, &used);
-			if (uuidv7_state_encode(&out, text, sizeof text, &text_len) == UUIDV7_OK) {
-				DWORD put = 0;
-				SetFilePointer(h, 0, NULL, FILE_BEGIN);
-				WriteFile(h, text, (DWORD)text_len, &put, NULL);
-				SetEndOfFile(h);
-			}
-			UnlockFileEx(h, 0, MAXDWORD, MAXDWORD, &ov);
-			CloseHandle(h);
-			free(dir);
-			return out;
-		}
+typedef HANDLE state_handle;
+#define BAD_STATE INVALID_HANDLE_VALUE
+static state_handle lock_state(const char *dir) {
+	char path[MAX_STATE_PATH];
+	if (snprintf(path, sizeof path, "%s/%s", dir, STATE_FILE) >= (int)sizeof path) return BAD_STATE;
+	for (int attempt = 0; attempt < 2; attempt++) {
+		if (attempt) uuidv7_ensure_dir(dir);
+		HANDLE h = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+			OPEN_ALWAYS, FILE_ATTRIBUTE_TEMPORARY, NULL);
+		if (h == BAD_STATE) continue;
+		OVERLAPPED ov = {0};
+		if (LockFileEx(h, LOCKFILE_EXCLUSIVE_LOCK, 0, MAXDWORD, MAXDWORD, &ov)) return h;
 		CloseHandle(h);
+		break;
 	}
+	return BAD_STATE;
+}
+static void unlock_state(state_handle h) {
+	OVERLAPPED ov = {0};
+	UnlockFileEx(h, 0, MAXDWORD, MAXDWORD, &ov);
+	CloseHandle(h);
+}
+static size_t read_state(state_handle h, char *text, size_t cap) {
+	DWORD len = 0;
+	return ReadFile(h, text, (DWORD)cap, &len, NULL) ? len : 0;
+}
+static int persist_state(state_handle h, const char *text, size_t len) {
+	DWORD written = 0;
+	return SetFilePointer(h, 0, NULL, FILE_BEGIN) == 0 &&
+		WriteFile(h, text, (DWORD)len, &written, NULL) && written == len && SetEndOfFile(h);
+}
 #else
-	/* Opened inside the verified private directory; O_NOFOLLOW refuses a
-	 * symlink at the file name too. */
-	int fd = -1;
-	if (dir) {
-		int dfd = open_private_dir(dir);
-		if (dfd >= 0) {
-			fd = create_state_file(dfd, STATE_FILE);
-			close(dfd);
-		}
-	}
-	if (fd >= 0) {
-		if (flock(fd, LOCK_EX) == 0) {
-			ssize_t n = pread(fd, text, sizeof text - 1, 0);
-			if (n > 0) text_len = (size_t)n;
-			have = uuidv7_state_decode(text, text_len, &stored) == UUIDV7_OK;
-			uuidv7_advance(have ? &stored : NULL, current, is_static, seed, &out, &kind, &used);
-			if (uuidv7_state_encode(&out, text, sizeof text, &text_len) == UUIDV7_OK) {
-				if (ftruncate(fd, 0) == 0 && pwrite(fd, text, text_len, 0) != (ssize_t)text_len)
-					fputs(PROG ": warning: could not write counter state\n", stderr);
-			}
-			flock(fd, LOCK_UN);
-			close(fd);
-			free(dir);
-			return out;
-		}
-		close(fd);
-	}
+typedef int state_handle;
+#define BAD_STATE (-1)
+static state_handle lock_state(const char *dir) {
+	int dfd = open_private_dir(dir);
+	if (dfd < 0) return BAD_STATE;
+	int fd = open_state_file(dfd, STATE_FILE, O_CREAT | O_RDWR);
+	close(dfd);
+	if (fd < 0) return BAD_STATE;
+	if (flock(fd, LOCK_EX) == 0) return fd;
+	close(fd);
+	return BAD_STATE;
+}
+static void unlock_state(state_handle fd) {
+	flock(fd, LOCK_UN);
+	close(fd);
+}
+static size_t read_state(state_handle fd, char *text, size_t cap) {
+	ssize_t len = pread(fd, text, cap, 0);
+	return len > 0 ? (size_t)len : 0;
+}
+static int persist_state(state_handle fd, const char *text, size_t len) {
+	return pwrite(fd, text, len, 0) == (ssize_t)len && ftruncate(fd, (off_t)len) == 0;
+}
 #endif
-	die_unusable_state(dir);
+
+const char *uuidv7_batch(const char *dir, const struct uuidv7_request *request,
+	char *output, struct uuidv7_batch_stats *stats) {
+	uuidv7_state state;
+	if (request->ephemeral)
+		return build_batch(&state, 0, request, output, stats) ? NULL : "internal error encoding a UUID";
+	state_handle handle = dir ? lock_state(dir) : BAD_STATE;
+	if (handle == BAD_STATE) return "state";
+	char text[UUIDV7_STATE_TEXT_MAX + 1];
+	size_t len = read_state(handle, text, sizeof text);
+	int has_state = uuidv7_state_decode(text, len, &state) == UUIDV7_OK;
+	const char *error = NULL;
+	if (!build_batch(&state, has_state, request, output, stats)) error = "internal error encoding a UUID";
+	else if (request->count && (uuidv7_state_encode(&state, text, sizeof text, &len) != UUIDV7_OK ||
+		!persist_state(handle, text, len))) error = "could not write counter state";
+	unlock_state(handle);
+	return error;
 }
 
 /* ---- output ---- */
@@ -455,14 +519,21 @@ static void emit_line(const char *s, size_t len) {
 }
 
 static void generate(int has_static, int64_t static_ns, int hyphens) {
-	uuidv7_state st = next_state(has_static ? static_ns : now_ns(), has_static);
-	uint8_t bytes[UUIDV7_BYTES];
-	char text[UUIDV7_HYPHENATED_LEN];
-	size_t len;
-	if (uuidv7_encode(st.nanotime, st.counter, bytes, sizeof bytes) != UUIDV7_OK ||
-		uuidv7_format(bytes, sizeof bytes, hyphens, text, sizeof text, &len) != UUIDV7_OK)
-		die(PROG ": internal error encoding a UUID\n");
-	emit_line(text, len);
+	char text[UUIDV7_HYPHENATED_LEN + 1];
+	struct uuidv7_request request = { .count = 1, .time = static_ns, .explicit_time = has_static, .hyphens = hyphens };
+	char *dir = uuidv7_state_dir();
+	const char *why = uuidv7_batch(dir, &request, text, NULL);
+	if (why) {
+		char error[MAX_STATE_PATH + 256];
+		if (!strcmp(why, "state")) {
+			uuidv7_state_error(error, sizeof error, dir);
+			why = error;
+		}
+		fprintf(stderr, PROG ": error: %s\n", why);
+	}
+	free(dir);
+	if (why) exit(1);
+	emit_line(text, hyphens ? UUIDV7_HYPHENATED_LEN : UUIDV7_COMPACT_LEN);
 }
 
 /* ---- daemon client: route live generation to a running `uuidv7 --daemon` ---- */
@@ -487,7 +558,7 @@ typedef int sock_t;
 /* Read up to cap-1 bytes of state-directory file `name` into buf (NUL-terminated).
  * Returns the length, or -1 when absent, unreadable or the directory is not private. */
 static long read_state_text(const char *name, char *buf, size_t cap) {
-	char *dir = state_dir();
+	char *dir = uuidv7_state_dir();
 	if (!dir) return -1;
 	long n = -1;
 #ifdef _WIN32
@@ -502,7 +573,7 @@ static long read_state_text(const char *name, char *buf, size_t cap) {
 	int dfd = open_private_dir(dir);
 	free(dir);
 	if (dfd < 0) return -1;
-	int fd = openat(dfd, name, O_RDONLY | O_NOFOLLOW);
+	int fd = open_state_file(dfd, name, O_RDONLY);
 	close(dfd);
 	if (fd < 0) return -1;
 	ssize_t r = read(fd, buf, cap - 1);
@@ -517,12 +588,12 @@ static long read_state_text(const char *name, char *buf, size_t cap) {
 /* Replace state-directory file `name` with `text`. Failure is ignored: the
  * refusal count it holds is advisory. */
 static void write_state_text(const char *name, const char *text) {
-	char *dir = state_dir();
+	char *dir = uuidv7_state_dir();
 	if (!dir) return;
 	size_t len = strlen(text);
 #ifdef _WIN32
 	char path[MAX_STATE_PATH];
-	ensure_dir(dir);
+	uuidv7_ensure_dir(dir);
 	snprintf(path, sizeof path, "%s\\%s", dir, name);
 	free(dir);
 	FILE *f = fopen(path, "wb");
@@ -533,7 +604,7 @@ static void write_state_text(const char *name, const char *text) {
 	int dfd = open_private_dir(dir);
 	free(dir);
 	if (dfd < 0) return;
-	int fd = create_state_file(dfd, name);
+	int fd = open_state_file(dfd, name, O_CREAT | O_RDWR);
 	close(dfd);
 	if (fd < 0) return;
 	if (ftruncate(fd, 0) != 0 || write(fd, text, len) != (ssize_t)len) { /* advisory */ }
@@ -543,17 +614,19 @@ static void write_state_text(const char *name, const char *text) {
 
 /* ---- daemon discovery ---- */
 
-/* The per-user daemon socket: uuidv7.sock in the state directory, the same
- * lookup as the LuaJIT client and daemon. On POSIX a state directory that is
- * not private to this user gives NULL (no daemon), so a socket planted by
- * someone else is never used. Caller frees. */
+/* The per-user daemon socket in the private state directory. Verify an existing
+ * socket's owner before connecting. Caller frees. */
 static char *user_socket_path(void) {
-	char *dir = state_dir();
+	char *dir = uuidv7_state_dir();
 	if (!dir) return NULL;
 #ifndef _WIN32
 	int dfd = open_private_dir(dir);
 	if (dfd < 0) { free(dir); return NULL; }
+	struct stat st;
+	int rc = fstatat(dfd, "uuidv7.sock", &st, AT_SYMLINK_NOFOLLOW);
+	int usable = rc == 0 ? S_ISSOCK(st.st_mode) && st.st_uid == geteuid() : errno == ENOENT;
 	close(dfd);
+	if (!usable) { free(dir); return NULL; }
 #endif
 	size_t dl = strlen(dir);
 	char *p = realloc(dir, dl + sizeof "/uuidv7.sock");
@@ -707,7 +780,7 @@ static void service_reachable(void) {
  * then read the whole reply (anything past `cap` bytes is discarded). Returns 0
  * when no daemon accepts the connection, else 1 with the reply in `reply`. */
 static int daemon_oneshot(const char *path, const char *line, size_t line_len,
-	char *reply, size_t cap, size_t *reply_len) {
+	char *reply, size_t cap, size_t *reply_len, FILE *stream) {
 	struct sockaddr_un addr;
 	memset(&addr, 0, sizeof addr);
 	addr.sun_family = AF_UNIX;
@@ -723,14 +796,12 @@ static int daemon_oneshot(const char *path, const char *line, size_t line_len,
 		sock_close(s);
 		return 0;
 	}
-	char msg[UUIDV7_RETRY_REQUEST_MAX + 1];
-	memcpy(msg, line, line_len);
-	msg[line_len] = '\n';
-	for (size_t sent = 0; sent < line_len + 1;) {
-		int n = (int)send(s, msg + sent, (int)(line_len + 1 - sent), MSG_NOSIGNAL);
+	for (size_t sent = 0; sent < line_len;) {
+		int n = (int)send(s, line + sent, (int)(line_len - sent > 65536 ? 65536 : line_len - sent), MSG_NOSIGNAL);
 		if (n <= 0) break;
 		sent += (size_t)n;
 	}
+	(void)send(s, "\n", 1, MSG_NOSIGNAL);
 	shutdown(s, SHUT_WR);
 	size_t got = 0;
 	char sink[512];
@@ -739,10 +810,11 @@ static int daemon_oneshot(const char *path, const char *line, size_t line_len,
 		size_t room = got < cap ? cap - got : sizeof sink;
 		int n = (int)recv(s, dst, (int)room, 0);
 		if (n <= 0) break;
+		if (stream) fwrite(dst, 1, (size_t)n, stream);
 		if (got < cap) got += (size_t)n;
 	}
 	sock_close(s);
-	*reply_len = got;
+	if (reply_len) *reply_len = got;
 	return 1;
 }
 
@@ -796,7 +868,7 @@ static int try_daemon(int hyphens) {
 	size_t rtl = env_text("UUIDV7_DAEMON_RETRIES", &rt);
 	size_t tol = env_text("UUIDV7_DAEMON_RETRY_TIMEOUT_US", &to);
 	uint32_t max_attempts;
-	uint64_t timeout_us, seed = (uint64_t)now_ns();
+	uint64_t timeout_us, seed = (uint64_t)uuidv7_now_ns();
 	if (uuidv7_retry_attempts(nr, nrl, rt, rtl, &max_attempts) != UUIDV7_OK ||
 		uuidv7_retry_timeout_us(to, tol, &timeout_us) != UUIDV7_OK)
 		die(PROG ": internal error reading the daemon retry settings\n");
@@ -807,7 +879,7 @@ static int try_daemon(int hyphens) {
 	for (;;) {
 		if (uuidv7_retry_request(&r, hyphens, line, sizeof line, &line_len) != UUIDV7_OK)
 			die(PROG ": internal error building a daemon request\n");
-		if (!daemon_oneshot(path, line, line_len, reply, sizeof reply, &reply_len)) {
+		if (!daemon_oneshot(path, line, line_len, reply, sizeof reply, &reply_len, NULL)) {
 			if (kind == SOCK_SYSTEM) service_refused(path);
 			free(path);
 			return 0;
@@ -859,21 +931,37 @@ static _Noreturn void usage_error(const char *fmt, const char *arg) {
 	exit(1);
 }
 
-static int is_daemon_flag(const char *a) {
-	return !strcmp(a, "--daemon") || !strcmp(a, "--api") || !strcmp(a, "--raw") || !strcmp(a, "--socket-api");
+static int daemon_api(const char *line) {
+	enum sock_kind kind;
+	char *path = resolve_socket(&kind);
+#ifdef _WIN32
+	WSADATA wsa;
+	int started = WSAStartup(MAKEWORD(2, 2), &wsa) == 0;
+	int ok = started && path && daemon_oneshot(path, line, strlen(line), NULL, 0, NULL, stdout);
+	if (started) WSACleanup();
+#else
+	int ok = path && daemon_oneshot(path, line, strlen(line), NULL, 0, NULL, stdout);
+#endif
+	if (!ok) fprintf(stderr, PROG ": no daemon reachable at %s (connect refused)\n", path ? path : "");
+	free(path);
+	return ok && fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }
 
 static void show_help(void) {
 	fputs(
-		"uuidv7z - Generate RFC 9562 compliant UUIDv7 (time-ordered, strictly monotonic)\n"
+		"uuidv7 - Generate UUIDv7 with this project's nanosecond layout\n"
 		"          Zig core + C CLI; the LuaJIT `uuidv7` is its reference implementation.\n"
 		"\n"
-		"Usage: uuidv7z [options] [nanoseconds-from-epoch]\n"
+		"Usage: uuidv7 [options] [nanoseconds-from-epoch]\n"
+		"       uuidv7 --daemon [--service]\n"
 		"\n"
 		"Options:\n"
 		"  --hyphen, --hyphens, -      Output with hyphens\n"
 		"  -h, --help                  Show this help message\n"
 		"  --about, -a                 One line: name, version, platform\n"
+		"  --test                      Run the built-in self-test\n"
+		"  --daemon [--service]        Serve the UUIDv7 socket protocol\n"
+		"  --api, --raw, --socket-api  Send a protocol line to the daemon\n"
 		"  --extract-timestamp <uuid>  Recover the epoch timestamp encoded in a UUIDv7\n"
 		"  --extract-timestamp-ms <uuid>   ... as unix milliseconds (default)\n"
 		"  --extract-timestamp-ns <uuid>   ... as unix nanoseconds (sub-ms precision)\n"
@@ -892,11 +980,9 @@ static void show_help(void) {
 		"/tmp/uuidv7-<uid>-<uuidv7>/sequence, an unguessable name remembered in\n"
 		"~/.local/state/uuidv7/state-dir (Windows: %LOCALAPPDATA%\\Temp\\uuidv7\\sequence),\n"
 		"not found through TMPDIR or HOME, and shared with the LuaJIT `uuidv7`;\n"
-		"UUIDV7_STATE_DIR overrides the directory. When a `uuidv7 --daemon` is running,\n"
-		"live generation is served by it, so both CLIs draw from one counter; explicit\n"
-		"timestamps stay local. If a reachable daemon will not serve, uuidv7z retries it\n"
-		"and then exits 1 rather than generating locally. Only the LuaJIT `uuidv7` runs\n"
-		"the daemon (--daemon, --api).\n"
+		"UUIDV7_STATE_DIR overrides the directory. Either CLI can run the daemon.\n"
+		"A running daemon serves live requests; explicit timestamps stay local.\n"
+		"Query its protocol with `uuidv7 --api h`. Service mode refuses l, r and +++.\n"
 		"Socket order: UUIDV7_SOCK; an installed system service (/run/uuidv7/uuidv7.sock,\n"
 		"macOS /var/run/uuidv7/uuidv7.sock, Windows %ProgramData%\\uuidv7\\uuidv7.sock;\n"
 		"UUIDV7_SYSTEM_SOCK overrides) when its directory only root or you can write;\n"
@@ -907,9 +993,9 @@ static void show_help(void) {
 		"  UUIDV7_NS_EXTRACT_OK, UUIDV7_SILENCE_INSECURE_RANDOM.\n"
 		"\n"
 		"Examples:\n"
-		"  uuidv7z                      Generate UUID without hyphens\n"
-		"  uuidv7z --hyphen             Generate UUID with hyphens\n"
-		"  uuidv7z 1234567890123456789  Generate UUID with a static timestamp\n",
+		"  uuidv7                      Generate UUID without hyphens\n"
+		"  uuidv7 --hyphen             Generate UUID with hyphens\n"
+		"  uuidv7 1234567890123456789   Generate UUID with a static timestamp\n",
 		stdout);
 }
 
@@ -943,10 +1029,33 @@ static void extract(int argc, char **argv, int unit_ns) {
 	}
 	if (unit_ns && !muted && !ns_warning_muted())
 		fputs("\x1b[31m" PROG " WARNING: nanosecond extraction is only meaningful for "
-			"UUIDv7s generated by this tool; other RFC 9562 v7 UUIDs have random sub-millisecond "
-			"bits, so the ns value below is unreliable for them. The millisecond field is always "
-			"valid. Pass --mute-warning or set UUIDV7_NS_EXTRACT_OK=1 to mute this.\x1b[0m\n", stderr);
+			"UUIDv7s generated by this tool; other generators may encode those bits differently. "
+			"Use --extract-timestamp-ms for the standard field. Pass --mute-warning or set "
+			"UUIDV7_NS_EXTRACT_OK=1 to mute this.\x1b[0m\n", stderr);
 	emit_line(out, len);
+}
+
+static int self_test(void) {
+	static const char vector[] = "017f22e2-79b0-7cc3-98c4-dc0c0c07398f";
+	static const char timestamp[] = "1645557742000";
+	static const char expected[] = "017f22e279b070008000000000000000\n017f22e279b070008000000000000001\n";
+	char out[sizeof expected - 1], ms[UUIDV7_DECIMAL_MAX];
+	size_t len;
+	struct uuidv7_request request = { .count = 1, .time = INT64_C(1645557742000000000),
+		.explicit_time = 1, .ephemeral = 1 };
+	uuidv7_state state = {0};
+	uint8_t kind, used, bytes[UUIDV7_BYTES];
+	int ok = uuidv7_advance(NULL, request.time, 1, 0, &state, &kind, &used) == UUIDV7_OK &&
+		uuidv7_encode(state.nanotime, state.counter, bytes, sizeof bytes) == UUIDV7_OK &&
+		uuidv7_format(bytes, sizeof bytes, 0, out, sizeof out, &len) == UUIDV7_OK &&
+		len == UUIDV7_COMPACT_LEN && memcmp(out, expected, len) == 0;
+	ok = ok && build_batch(&state, 1, &request, out, NULL) &&
+		memcmp(out, expected + UUIDV7_COMPACT_LEN + 1, UUIDV7_COMPACT_LEN + 1) == 0 &&
+		uuidv7_extract(vector, sizeof vector - 1, 0, ms, sizeof ms, &len) == UUIDV7_OK &&
+		len == sizeof timestamp - 1 && memcmp(ms, timestamp, len) == 0;
+	if (!ok) { fputs(PROG ": self-test failed\n", stderr); return 1; }
+	puts("uuidv7: self-test passed");
+	return 0;
 }
 
 int main(int argc, char **argv) {
@@ -956,10 +1065,17 @@ int main(int argc, char **argv) {
 #ifdef UUIDV7Z_DEBUG_BUILD
 	if (!getenv("MUTE_DEBUG_STATUS")) fputs("\x1b[33mDEBUG BUILD!\x1b[0m\n", stderr);
 #endif
-	if (argc > 1 && is_daemon_flag(argv[1])) {
-		fprintf(stderr, PROG ": %s is not supported by " PROG " (the daemon is part of the LuaJIT uuidv7)\n", argv[1]);
-		return 1;
+	if (argc > 1 && !strcmp(argv[1], "--daemon")) {
+		for (int i = 2; i < argc; i++) {
+			if (!strcmp(argv[i], "--service")) continue;
+			fprintf(stderr, PROG ": unknown --daemon option: %s (only --service)\n", argv[i]);
+			return 2;
+		}
+		return uuidv7_run_daemon(argv[0], argc > 2);
 	}
+	if (argc > 1 && (!strcmp(argv[1], "--api") || !strcmp(argv[1], "--raw") || !strcmp(argv[1], "--socket-api")))
+		return daemon_api(argc > 2 ? argv[2] : "");
+	if (argc > 1 && !strcmp(argv[1], "--test")) return self_test();
 	if (argc > 1 && (!strcmp(argv[1], "--extract-timestamp") || !strcmp(argv[1], "--extract-timestamp-ms") ||
 		!strcmp(argv[1], "--extract-timestamp-ns"))) {
 		extract(argc, argv, !strcmp(argv[1], "--extract-timestamp-ns"));
@@ -991,7 +1107,7 @@ int main(int argc, char **argv) {
 	} else if (action == ABOUT) {
 		size_t vl;
 		const char *v = uuidv7_version(&vl);
-		printf(PROG " %.*s Generate RFC 9562 UUIDv7 with nanosecond precision (" ARCH "-" OS ")\n", (int)vl, v);
+		printf(PROG " %.*s Generate UUIDv7 with nanosecond precision (" ARCH "-" OS ")\n", (int)vl, v);
 	} else if (has_static || !try_daemon(hyphens)) {
 		generate(has_static, static_ns, hyphens);
 	}

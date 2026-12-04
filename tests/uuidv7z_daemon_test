@@ -27,6 +27,7 @@ local run = base .. "/uuidv7z_dtest_" .. tostring(os.time())
 sh.execute("mkdir -p '" .. run .. "'")
 local sock = run .. "/d.sock"
 local exe = self_dir .. "/../bin/uuidv7"
+local daemon = os.getenv("UUIDV7_DAEMON_EXE") or exe
 local libp = self_dir .. "/../lib/?.lua;;"
 
 local function read_file(p) local f = io.open(p, "rb"); if not f then return "" end; local s = f:read("*a"); f:close(); return s end
@@ -50,7 +51,7 @@ local env_d = string.format("UUIDV7_SOCK=%q LUA_PATH=%q UUIDV7_SILENCE_INSECURE_
 -- ---------- real daemon ----------
 local dh, pid, stopped
 local function real_daemon()
-	dh = sh.popen(string.format("exec env %s UUIDV7_LOG=%q %q --daemon 2>%q", env_d, run .. "/d.log", exe, run .. "/derr"), "r")
+	dh = sh.popen(string.format("exec env %s UUIDV7_LOG=%q %q --daemon 2>%q", env_d, run .. "/d.log", daemon, run .. "/derr"), "r")
 	ok("daemon announces listening", wait_for(dh, "UUIDV7-LISTENING"))
 	pid = (client.oneshot(sock, "sj") or ""):match('"pid":(%d+)')
 
@@ -104,7 +105,7 @@ local function refusing_daemon()
 	ok("a refusing daemon makes uuidv7z exit 1", rc == 1, rc)
 	ok("... with nothing on stdout (no silent local value)", out == "", out)
 	ok("... and says why, with the last reply", err:match("would not serve a UUID after 3 attempts") ~= nil
-		and err:match("ERR busy") ~= nil and err:match("^uuidv7z: ") ~= nil, err)
+		and err:match("ERR busy") ~= nil and err:match("^uuidv7: ") ~= nil, err)
 	ok("... after exactly 3 requests with retry telemetry",
 		#reqs == 3 and reqs[1] == "-" and reqs[2]:match("^%-R2W50$") and reqs[3]:match("^%-R3W%d+$"), table.concat(reqs, "|"))
 
