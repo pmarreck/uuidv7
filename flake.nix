@@ -58,14 +58,15 @@
           aarch64-linux = "aarch64-linux-musl";
         }.${system} or "native";
 
+        zigSource = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions [ ./build.zig ./build.zig.zon ./src ./include ./c ];
+        };
         # uuidv7z: Zig core + C ABI library + C CLI, built by build.zig.
-        uuidv7z = pkgs.stdenv.mkDerivation {
+        mkUuidv7z = profile: pkgs.stdenv.mkDerivation {
           pname = "uuidv7z";
           version = "0.2.0";
-          src = pkgs.lib.fileset.toSource {
-            root = ./.;
-            fileset = pkgs.lib.fileset.unions [ ./build.zig ./build.zig.zon ./src ./include ./c ];
-          };
+          src = zigSource;
           nativeBuildInputs = [ zig ];
           dontConfigure = true;
           dontInstall = true;
@@ -73,7 +74,7 @@
             runHook preBuild
             export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
             ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "unset NIX_CFLAGS_COMPILE NIX_LDFLAGS"}
-            zig build -Doptimize=ReleaseFast -Dtarget=${zigTarget} --prefix "$out"
+            zig build -Doptimize=${profile} -Dtarget=${zigTarget} --prefix "$out"
             runHook postBuild
           '';
           meta = with pkgs.lib; {
@@ -83,31 +84,51 @@
             mainProgram = "uuidv7z";
           };
         };
-      in pkgs.lib.recursiveUpdate {
-        packages.default = uuidv7;
-        packages.uuidv7 = uuidv7;
-        packages.uuidv7z = uuidv7z;
+        uuidv7z = mkUuidv7z "ReleaseFast";
+        uuidv7zDebug = mkUuidv7z "Debug";
+        zigTests = pkgs.runCommand "uuidv7z-unit-tests" { nativeBuildInputs = [ zig ]; } ''
+          export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
+          cd ${zigSource}
+          ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "unset NIX_CFLAGS_COMPILE NIX_LDFLAGS"}
+          for mode in Debug ReleaseFast; do
+            zig build test -Doptimize="$mode" -Dtarget=${zigTarget} --summary none
+            echo "Zig core unit tests passed ($mode)"
+          done
+          touch "$out"
+        '';
 
         # Mechatron Prime CI builds this on every push (x86_64-linux); it runs ./test,
         # the full suite INCLUDING the daemon black-box test, so cross-platform breakage
         # (sockaddr_un, O_NONBLOCK, accept() flag inheritance, etc.) is caught here.
-        checks.uuidv7-test = pkgs.runCommand "uuidv7-test"
-          { nativeBuildInputs = runtimeTools ++ testTools ++ [ zig pkgs.file ]
-            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.systemd ]; } ''
+        fullTests = pkgs.runCommand "uuidv7-test" {
+          nativeBuildInputs = runtimeTools ++ testTools
+            ++ pkgs.lib.optionals pkgs.stdenv.isLinux [ pkgs.systemd ];
+          UUIDV7Z = "${uuidv7z}/bin/uuidv7z";
+          UUIDV7_ZIG_LIB = "${uuidv7z}/lib/libuuidv7${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+          uuidv7zUnitTests = zigTests;
+        } ''
             cp -r ${./.} work
             chmod -R u+w work
             cd work
-            patchShebangs bin tests test build
+            patchShebangs bin tests test
             export HOME="$TMPDIR"
             export PATH="$PWD/bin:$PATH"
             export LUA_PATH="$PWD/lib/?.lua;;"
             export UUIDV7_TEST_FILE="$PWD/tests/uuidv7_test"
             export UUIDV7_SILENCE_INSECURE_RANDOM=1
-            export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
+            test -e "$uuidv7zUnitTests"
             bash ./test   # the single complete entry point (every suite)
             luajit bench/uuidv7_bench 50000   # validates the bench runs + its correctness check on Linux
             touch $out
-          '';
+        '';
+      in pkgs.lib.recursiveUpdate {
+        packages.default = uuidv7;
+        packages.uuidv7 = uuidv7;
+        packages.uuidv7z = uuidv7z;
+        packages.uuidv7z-debug = uuidv7zDebug;
+        packages.uuidv7-test = fullTests;
+        checks.uuidv7-test = fullTests;
+        checks.uuidv7z-unit = zigTests;
 
         devShells.default = pkgs.mkShell {
           # systemd-socket-activate drives the socket-activation suite on Linux.

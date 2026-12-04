@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Cross-compile uuidv7z for every supported target and verify each product's
-# file headers. Leaves the published host entrypoint (bin/<os>/<arch>/) alone.
+# file headers. Leaves the published host entrypoint (bin/<PLATFORM>/) alone.
 # A successful cross-compile is compile evidence only; runtime verification
 # needs a real run on that platform.
 #

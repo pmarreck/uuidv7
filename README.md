@@ -107,11 +107,16 @@ that step backward, and requires strictly increasing, unique output.
 ## uuidv7z: the Zig port
 
 ```sh
-./build                      # build this host's uuidv7z and publish bin/<os>/<arch>/uuidv7z
-./build --backend=direct     # plain `zig build` instead of `nix build`
+./build                      # build with Nix and publish bin/$PLATFORM/uuidv7z
+./build --debug              # publish the Nix Debug build
 ./build-all                  # cross-compile all targets into zig-out/<triple>/ReleaseFast
-bin/linux/x86_64/uuidv7z --hyphen
+uuidv7z --hyphen             # after PATH includes bin/$PLATFORM/
 ```
+
+`PLATFORM` names the native execution platform, for example `linux-amd64` or
+`macos-arm64`. The build infers it when unset and verifies the executable before
+publishing a link to the Nix output. If your shell discovers project directories
+at startup, refresh its PATH after the first build.
 
 `uuidv7z` accepts the same arguments and produces the same results as `uuidv7`, except
 that it cannot run the daemon (`--daemon`/`--api` are refused), has no `--test`, and

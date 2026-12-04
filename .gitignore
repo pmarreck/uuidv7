@@ -11,4 +11,8 @@ zig-pkg
 /bin/linux
 /bin/macos
 /bin/windows
+/bin/linux-*/uuidv7z
+/bin/linux-*/.uuidv7z.*/
+/bin/macos-*/uuidv7z
+/bin/macos-*/.uuidv7z.*/
 ZIG_RECENT_API_CHANGES.md

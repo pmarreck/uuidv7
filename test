@@ -2,10 +2,16 @@
 # Run all uuidv7 test suites with this project's bin/ on PATH and lib/ on LUA_PATH.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -z "${UUIDV7Z:-}" ] && [ -z "${UUIDV7_ZIG_LIB:-}" ]; then
+	exec nix build "$here#uuidv7-test" --no-link --print-build-logs
+fi
+if [ -z "${UUIDV7Z:-}" ] || [ -z "${UUIDV7_ZIG_LIB:-}" ]; then
+	echo 'test: set both UUIDV7Z and UUIDV7_ZIG_LIB when using prepared products' >&2
+	exit 2
+fi
 export PATH="$here/bin:$PATH"
 export LUA_PATH="$here/lib/?.lua;;"
 export UUIDV7_TEST_FILE="$here/tests/uuidv7_test"
-case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) windows=1 ;; *) windows=0 ;; esac
 rc=0
 # A private counter state directory for every suite, so a run never touches the
 # user's real /tmp/uuidv7-<uid> (only tests/uuidv7_state_dir_test checks that
@@ -16,30 +22,6 @@ export UUIDV7_STATE_DIR="$state_root/state"
 # discovery suite points UUIDV7_SYSTEM_SOCK at its own private socket.
 export UUIDV7_SYSTEM_SOCK="$state_root/no-system-service/uuidv7.sock"
 trap 'rm -rf "$state_root"' EXIT
-# Zig/C products for the differential suites. Preset UUIDV7Z and UUIDV7_ZIG_LIB
-# (e.g. cross-built artifacts for a Windows run) or let this build them now.
-if [ -z "${UUIDV7Z:-}" ] || [ -z "${UUIDV7_ZIG_LIB:-}" ]; then
-	zig_run() { if command -v zig >/dev/null 2>&1; then zig "$@"; else nix develop -c zig "$@"; fi; }
-	# One build; --print-prefix makes the product prefix its last output line.
-	if ! build_log="$("$here/build" --backend=direct --no-publish --print-prefix 2>&1)"; then
-		printf '%s\n' "$build_log" >&2
-		echo "✗ could not build the Zig products; the differential suites cannot run" >&2
-		rc=1
-	else
-		prefix="${build_log##*$'\n'}"
-		export UUIDV7Z="$here/$prefix/bin/uuidv7z"
-		case "$(uname -s)" in Darwin) lib=lib/libuuidv7.dylib ;; *) lib=lib/libuuidv7.so ;; esac
-		export UUIDV7_ZIG_LIB="$here/$prefix/$lib"
-		# Zig core unit tests in both safety modes.
-		for mode in Debug ReleaseFast; do
-			if ztest_log="$(cd "$here" && zig_run build test -Doptimize=$mode --summary none 2>&1)"; then
-				echo "Zig core unit tests passed ($mode)"
-			else
-				printf '%s\n' "$ztest_log" >&2; echo "✗ Zig core unit tests failed ($mode)" >&2; rc=1
-			fi
-		done
-	fi
-fi
 "$here/tests/uuidv7_json_test"   || rc=$?   # mini JSON writer (+ escaping)
 "$here/tests/uuidv7_test"        || rc=$?   # core generator
 "$here/tests/uuidv7_layout_test" || rc=$?   # RFC bit-layout contract

@@ -21,3 +21,8 @@ only project-controlled paths change. Callers to update together: `./build`,
 paths, README, `.gitignore`. Old `bin/linux/` links stay until checked and moved
 to `~/.Trash`, never deleted blindly. Verify per the convention's
 verification-and-migration reference before claiming conformance.
+
+On 2026-12-04, the native build began publishing `bin/$PLATFORM/uuidv7z` and
+retaining its Nix product under `.nix-out/<PF>/[<VARIANT>/]<profile>`.
+`./build --no-publish` has a separate output root, and `./test` prepares the
+native CLI, library, and unit tests through the flake.
