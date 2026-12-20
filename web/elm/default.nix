@@ -31,7 +31,7 @@ pkgs.stdenvNoCC.mkDerivation {
   installPhase = ''
     mkdir -p $out
     cp elm.min.js $out/
-    printf 'LineEditor v1\n\n' > "$out/licenses.txt"
+    printf 'LineEditor and Ghostty Web adapter v1\n\n' > "$out/licenses.txt"
     cat ${editor.license} >> "$out/licenses.txt"
     printf '\n\n' >> "$out/licenses.txt"
     ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (name: version: ''

@@ -97,7 +97,7 @@ assert.deepEqual(hiddenCarets?.[1].trim().split(/\s*,\s*/).sort(),
   ['#tty', '#tty [contenteditable]', '#tty textarea'])
 
 // Simulate the renderer's actual cursor pass with a controlled clock.
-const terminal = readFileSync(new URL('./terminal.js', import.meta.url), 'utf8')
+const terminal = readFileSync('renderer.js','utf8') + '\n' + readFileSync(new URL('./terminal.js', import.meta.url), 'utf8')
 for (const [desktop, hash, editing, expected] of [
   [false, '', false, 0], [true, '', false, 1],
   [true, '#install', false, 0], [true, '', true, 0]
@@ -105,19 +105,23 @@ for (const [desktop, hash, editing, expected] of [
   let focusCount = 0, within = false, active = true, now = 0, instance, strength
   const window = new EventTarget()
   const host = Object.assign(new EventTarget(), {
-    clientWidth:600,
-    matches(selector){ assert.equal(selector, ':focus-within'); return within },
+    clientWidth:600,style:{},contains(){return within},
+    getAttribute(){return null},setAttribute(){},removeAttribute(){},
+    querySelector(){return null},querySelectorAll(){return []},replaceChildren(){},
     focus(){ focusCount++; within = true; this.dispatchEvent(new Event('focusin')) }
   })
   class Terminal {
     constructor(config){
       instance = this
+      this.options = config
+      this.rows = config.rows
       assert.equal(config.cursorBlink,false)
       assert.equal(config.cursorStyle,'block')
       this.renderer = {
-        metrics:{width:9,height:16},currentBuffer:{getLine:()=>[]},renderLine(){},
-        ctx:{save(){},restore(){},beginPath(){},rect(){},clip(){}},
-        renderCursor(){strength = this.ctx.globalAlpha}
+        metrics:{width:9,height:16},devicePixelRatio:1,currentBuffer:{getLine:()=>[]},
+        getMetrics(){return this.metrics},render(){},renderCellText(){},renderCursor(){},
+        setCursorBlink(blink){assert.equal(blink,false)},isInSelection(){return false},
+        ctx:{save(){},restore(){},drawImage(){strength=this.globalAlpha}}
       }
     }
     open(){ this.focus() }
@@ -129,19 +133,26 @@ for (const [desktop, hash, editing, expected] of [
   }
   const body = {}
   const document = Object.assign(new EventTarget(),{body,activeElement:editing?{}:body,hasFocus:()=>active})
+  document.createElement = () => ({getContext:()=>({setTransform(){}})})
   const motion = Object.assign(new EventTarget(),{matches:false})
   const client = await runInNewContext(terminal + '\nattachTerminal(host,()=>{},{command:"test",output:"1"})',{
     GhosttyWeb:{Terminal,init(){}},ResizeObserver:class {observe(){} disconnect(){}},
     window,document,location:{hash},scrollY:0,AbortController,performance:{now:()=>now},
+    getComputedStyle:()=>({position:'relative'}),
     matchMedia:q=>q.includes('reduce')?motion:{matches:desktop},host
   })
+  let column = 5
   const frame = time => {
     now = time
-    instance.renderer.renderCursor(5,2)
+    strength = 0
+    instance.renderer.renderCursor(column,2)
     return strength
   }
   assert.equal(focusCount,expected)
+  assert.equal(frame(0),1)
   assert.equal(frame(500),expected?0:1)
+  within = false
+  host.dispatchEvent(new Event('focusout'))
   host.focus()
   assert.deepEqual([500,750,1000,1250,1500,2000].map(frame),[1,0.5,0,0.5,1,0])
   active = false
@@ -153,6 +164,7 @@ for (const [desktop, hash, editing, expected] of [
   assert.equal(frame(3000),0)
   client.render({text:'nw',cursor:1})
   assert.match(instance.last,/\x1b\[3;7H$/)
+  column = 6
   assert.equal(frame(3000),1)
   document.hidden = true
   document.dispatchEvent(new Event('visibilitychange'))

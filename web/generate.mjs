@@ -59,7 +59,7 @@ const parts = {
   STYLE:source('style.css'), ICON:source('icon.svg').split('\n').slice(1,-2).join('\n'),
   GHOSTTY:read('package/dist/ghostty-web.umd.cjs'),
   ENGINE:source('engine.mjs').replace(/^export /gm,''),
-  APP:read(elm) + '\n;' + source('terminal.js') + '\n' + source('app.js') +
+  APP:read(elm) + '\n;' + read('renderer.js') + '\n' + source('terminal.js') + '\n' + source('app.js') +
     '\nboot(' + JSON.stringify({result:r,pair}).replaceAll('<','\\u003c') +
     ',"' + bytes.toString('base64') + '")',
   LICENSE:'<h3>uuidv7</h3>' + licenseText(license) +
