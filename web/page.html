@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; connect-src data:; img-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>@@TITLE@@</title>
+<meta name="description" content="@@DESC@@">
+<link rel="canonical" href="@@URL@@">
+<link rel="icon" href="icon.png" type="image/png">
+<link rel="apple-touch-icon" href="icon.png">
+<meta property="og:title" content="@@TITLE@@">
+<meta property="og:type" content="website">
+<meta property="og:url" content="@@URL@@">
+<meta property="og:description" content="@@DESC@@">
+<meta property="og:image" content="@@IMAGE@@">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="@@ALT@@">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="@@TITLE@@">
+<meta name="twitter:description" content="@@DESC@@">
+<meta name="twitter:image" content="@@IMAGE@@">
+<meta name="twitter:image:alt" content="@@ALT@@">
+<script type="application/json" id="frontmatter">@@META@@</script>
+<style>@@STYLE@@</style>
+</head>
+<body>
+<header class="row">
+<a class="brand" href="#top"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">@@ICON@@</svg>uuidv7</a>
+<nav><a href="#install">Install</a><a href="#performance">Benchmark</a><a href="@@REPO@@">GitHub ↗</a></nav>
+</header>
+<main id="top">
+<h1>Read the time <em>inside a UUID.</em></h1>
+<div class="lead">@@LEAD@@</div>
+<article id="inspector" aria-label="UUIDv7 inspector">
+<div class="row cap"><strong>UUIDv7 inspector</strong> <span id="status">Static example</span></div>
+<div class="face">
+<div id="uuid"><mark id="prefix">@@PREFIX@@</mark><span id="tail">@@TAIL@@</span></div>
+<div class="rail" aria-hidden="true"><span></span></div>
+<div class="labels"><span>48 bits · Unix ms</span> <span>80 bits · version, variant &amp; payload</span></div>
+</div>
+<div class="result" aria-live="polite">
+<div><div class="cap">UTC instant</div><output id="utc">@@UTC@@</output></div>
+<div><div class="cap">Unix <span id="unit">milliseconds</span></div><output id="digits">@@DIGITS@@</output></div>
+</div>
+<fieldset id="controls" disabled>
+<legend>Try another ID</legend>
+<form id="inspect">
+<label for="input">Paste a UUIDv7, with or without hyphens</label>
+<div class="entry"><input id="input" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="64" value="@@ID@@" required>
+<button class="main">Inspect ↵</button>
+<button type="button" id="generate">Generate new</button>
+<button type="button" id="reset">Reset</button></div>
+</form>
+<p id="error" role="alert"></p>
+<label class="switch"><input type="checkbox" id="ns" aria-describedby="warning"> Decode this project’s nanoseconds</label>
+<p id="warning">Use this only for IDs from the project’s default generator. Other UUIDv7s can store random or counter bits here. The layout cannot be detected from the ID.</p>
+<div class="row cli"><code id="command">@@COMMAND@@</code><button id="copy">Copy command</button></div>
+</fieldset>
+<section id="terminal" hidden>
+<div class="cap">Ghostty · local prompt</div>
+<p>At <code>id &gt;</code>, type a UUIDv7 or <code>new</code> and press Enter. This prompt accepts only those inputs.</p>
+<div id="tty" aria-label="UUIDv7 prompt"></div>
+</section>
+</article>
+<p class="note">With WebAssembly enabled, the browser runs the Zig core locally. <strong>Generate new</strong> uses the browser’s millisecond clock and random values. The counter stays in this tab until reset or reload. No ID leaves the page.</p>
+<section class="guide">
+<h2 id="precision">Which digits can I trust?</h2>
+@@PRECISION@@
+<p>The example encodes <strong>@@NSUTC@@</strong> in this project’s layout. The nanosecond option recovers that encoded time. A coarse clock or a clock that moved backward can make it differ from the actual creation time.</p>
+<p>To generate an ID in a shell, run <code>uuidv7 --hyphen</code>. To reuse the sample time, run <code>uuidv7 --hyphen @@NS@@</code>. The counter can change, so use the fixed example above to reproduce the exact extraction.</p>
+@@INSTALL@@
+@@PERF@@
+<p><a href="@@REPO@@/blob/yolo/bench/uuidv7_bench">Benchmark source ↗</a></p>
+<details><summary>Runtime and licenses</summary>
+<p>Ghostty Web provides the terminal. The page calls the public C ABI in WebAssembly for generation, formatting and extraction. It needs no filesystem, daemon or shell. The form remains available if only the terminal fails.</p>
+<pre>@@LICENSE@@</pre></details>
+</section>
+</main>
+<footer class="row"><a href="#top">Back to top ↑</a><a href="@@REPO@@#readme">Full CLI and daemon reference ↗</a></footer>
+<script>@@GHOSTTY@@</script>
+<script>@@ENGINE@@
+@@APP@@</script>
+</body></html>

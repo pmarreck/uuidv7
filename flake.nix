@@ -101,6 +101,8 @@
         };
         zigCli = mkZigCli "ReleaseFast" zigTarget;
         zigCliDebug = mkZigCli "Debug" zigTarget;
+        wasm = mkZigCli "ReleaseSmall" "wasm32-freestanding";
+        pages = import ./web { inherit pkgs wasm; cli = zigCli; };
         defaultCli = if canonical == "zig" then zigCli else luaCli;
         zigTests = pkgs.runCommand "uuidv7z-unit-tests" { nativeBuildInputs = [ zig ]; } ''
           export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
@@ -122,6 +124,7 @@
           UUIDV7Z = "${zigCli}/bin/uuidv7";
           UUIDV7_ZIG_LIB = "${zigCli}/lib/libuuidv7${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
           uuidv7zUnitTests = zigTests;
+          readmePages = pages;
         } ''
             cp -r ${./.} work
             chmod -R u+w work
@@ -139,6 +142,8 @@
         '';
       in pkgs.lib.recursiveUpdate {
         packages.default = defaultCli;
+        packages.pages = pages;
+        packages.uuidv7-wasm = wasm;
         packages.uuidv7 = defaultCli;
         packages.uuidv7-zig = zigCli;
         packages.uuidv7-zig-debug = zigCliDebug;

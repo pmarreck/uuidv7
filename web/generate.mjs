@@ -1,0 +1,62 @@
+import { readFileSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { createEngine, inspect } from './engine.mjs'
+
+const [markdown, wasm, license, out] = process.argv.slice(2)
+const read = path => readFileSync(path, 'utf8')
+const source = name => read(new URL(name, import.meta.url))
+const repo = 'https://github.com/pmarreck/uuidv7'
+const base = 'https://pmarreck.github.io/uuidv7/'
+const md = read(markdown)
+const bytes = readFileSync(wasm)
+const engine = await createEngine(bytes)
+
+// @big_o {"function":"generate.section","id":"markdown","n":"Markdown bytes","work":"bytes scanned","model":"O(n)"}
+function section(start, end) {
+  const a = md.indexOf(start), b = md.indexOf(end, a + start.length)
+  assert(a >= 0 && b > a, 'Missing README section ' + start)
+  return md.slice(a,b).trim()
+}
+const html = input => execFileSync('pandoc', ['-f','gfm','-t','html5','--no-highlight','--wrap=none'], {input, encoding:'utf8'})
+const escape = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;')
+const [line,digits] = section('```console\n','\n```').split('\n').slice(1)
+const r = inspect(engine, line.split(' ').at(-1))
+assert.equal('$ ' + r.command, line)
+assert.equal(r.digits, digits)
+assert(md.includes('**' + r.utc + '**'))
+const exact = inspect(engine, r.id, true)
+const meta = {schema:1,kind:'guide',language:'en',title:'uuidv7',demo:'uuidv7_extract',sources:[repo + '/blob/yolo/README.md']}
+const parts = {
+  TITLE:'uuidv7 · Inspect and generate time-ordered UUIDs',
+  DESC:'Paste a UUIDv7 to see its timestamp in UTC, generate an ID locally and copy the CLI command.',
+  REPO:repo, URL:base+'README.html', IMAGE:base+'preview.png', ALT:'UUIDv7 timestamp highlighted and decoded to ' + r.utc,
+  META:JSON.stringify(meta).replaceAll('<','\\u003c'),
+  LEAD:html(md.split("\n\n")[2]),
+  PRECISION:html(section('The first 48 bits','## Features').replace('](CODE_REVIEW.md)', ']('+repo+'/blob/yolo/CODE_REVIEW.md)')),
+  INSTALL:html(section('## Install','### Machine-wide')),
+  PERF:html(section('## Performance','## Install')),
+  ID:r.id, PREFIX:r.id.slice(0,13), TAIL:r.id.slice(13), UTC:r.utc, DIGITS:digits, COMMAND:r.command,
+  NS:exact.digits, NSUTC:exact.utc,
+  STYLE:source('style.css'), ICON:source('icon.svg').split('\n').slice(1,-2).join('\n'),
+  GHOSTTY:read('package/dist/ghostty-web.umd.cjs'),
+  ENGINE:source('engine.mjs').replace(/^export /gm,''),
+  APP:source('terminal.js') + source('app.js').replace('@@WASM@@',bytes.toString('base64')),
+  LICENSE:escape(read(license)+'\nGhostty · Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors\nGhostty Web 0.4.0\n'+read('package/LICENSE'))
+}
+const page = source('page.html').replace(/@@([A-Z]+)@@/g, (_, key) => {
+  assert(Object.hasOwn(parts,key),key)
+  return parts[key]
+})
+assert(!page.includes('@@WASM@@'))
+assert.equal(page.match(/<\/script>/gi).length, 3)
+writeFileSync(out+'/README.html',page)
+writeFileSync('preview.svg', `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630">
+<rect width="1200" height="630" fill="#112c3f"/>
+<g font-family="DejaVu Sans Mono" font-size="44" fill="#fff">
+<text x="90" y="135" fill="#86ead8">uuidv7</text>
+<text x="90" y="245" font-size="58">Read the time inside a UUID.</text>
+<text x="90" y="345"><tspan fill="#c8fa73">${parts.PREFIX}</tspan>${parts.TAIL}</text>
+<path stroke="#c8fa73" stroke-width="7" d="M90 374H430"/>
+<text x="90" y="488" fill="#86ead8">${r.utc}</text>
+</g></svg>`)
