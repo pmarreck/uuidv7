@@ -121,15 +121,27 @@ context.Temporal = {Now:{instant:() => {throw Error('Unavailable')}}}
 get('generate').onclick()
 assert.match(get('clock').textContent,/Date.now/)
 
+// Only Ghostty should paint a caret in the editable prompt.
+const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
+const hiddenCarets = css.match(/([^{}]+)\{[^{}]*caret-color:\s*transparent\b/)
+assert.deepEqual(hiddenCarets?.[1].trim().split(/\s*,\s*/).sort(),
+  ['#tty', '#tty [contenteditable]', '#tty textarea'])
+
 // Ghostty calls focus() from open(), including on phones.
 const terminal = readFileSync(new URL('./terminal.js', import.meta.url), 'utf8')
 for (const [desktop, hash, editing, expected] of [
   [false, '', false, 0], [true, '', false, 1],
   [true, '#install', false, 0], [true, '', true, 0]
 ]) {
-  let focusCount = 0
-  const host = {parentElement:{}, clientWidth:600, focus(){ focusCount++ }}
+  let focusCount = 0, within = false, active = true, options
+  const window = new EventTarget()
+  const host = Object.assign(new EventTarget(), {
+    parentElement:{}, clientWidth:600,
+    matches(selector){ assert.equal(selector, ':focus-within'); return within },
+    focus(){ focusCount++; within = true; this.dispatchEvent(new Event('focusin')) }
+  })
   class Terminal {
+    constructor(config){ options = this.options = config }
     open(){ this.focus() }
     focus(){ throw Error('Ghostty attempted automatic focus') }
     resize(){}
@@ -138,8 +150,23 @@ for (const [desktop, hash, editing, expected] of [
   const body = {}
   await runInNewContext(terminal + '\nattachTerminal(host, () => {})', {
     GhosttyWeb:{Terminal, init(){}}, ResizeObserver:class { observe(){} },
-    document:{body, activeElement: editing ? {} : body}, location:{hash}, scrollY:0,
+    window, document:{body, activeElement: editing ? {} : body, hasFocus:() => active},
+    location:{hash}, scrollY:0,
     matchMedia:() => ({matches:desktop}), host
   })
   assert.equal(focusCount, expected)
+  assert.equal(options.cursorBlink, Boolean(expected))
+  host.focus()
+  assert.equal(options.cursorBlink, true)
+  active = false
+  window.dispatchEvent(new Event('blur'))
+  assert.equal(options.cursorBlink, false)
+  active = true
+  window.dispatchEvent(new Event('focus'))
+  assert.equal(options.cursorBlink, true)
+  within = false
+  host.dispatchEvent(new Event('focusout'))
+  assert.equal(options.cursorBlink, false)
+  window.dispatchEvent(new Event('focus'))
+  assert.equal(options.cursorBlink, false)
 }
