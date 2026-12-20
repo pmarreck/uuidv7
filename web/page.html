@@ -36,10 +36,16 @@
 <div class="lead">@@LEAD@@</div>
 <article id="inspector" aria-label="UUIDv7 inspector">
 <div class="row cap"><strong>UUIDv7 inspector</strong> <span id="status">Static example</span></div>
-<div class="face">
+<div class="face" id="face" data-precision="ms">
 <div id="uuid"><mark id="prefix">@@PREFIX@@</mark><span id="tail">@@TAIL@@</span></div>
-<div class="rail" aria-hidden="true"><span></span></div>
-<div class="labels"><span>48 bits · Unix ms</span> <span>80 bits · version, variant &amp; payload</span></div>
+<div class="rail" aria-hidden="true"><span></span><span class="high"></span><span class="low"></span></div>
+<div class="labels">
+<span>48 bits · Unix ms</span>
+<span class="portable">80 bits · version, variant &amp; payload</span>
+<span class="precise">20 bits · +<span id="fraction"></span> ns</span>
+<span class="precise">54 bits · counter</span>
+</div>
+<p class="precise">Gold shows the nanoseconds within the millisecond. The gaps skip 4 version bits and 2 variant bits. A half underline means only 2 of that digit’s 4 bits count toward the time.</p>
 </div>
 <div class="result" aria-live="polite">
 <div><div class="cap">UTC instant</div><output id="utc">@@UTC@@</output></div>
@@ -74,10 +80,11 @@
 @@INSTALL@@
 @@PERF@@
 <p><a href="@@REPO@@/blob/yolo/bench/uuidv7_bench">Benchmark source ↗</a></p>
+</section>
 <details><summary>Runtime and licenses</summary>
 <p>Ghostty Web provides the terminal. The page calls the public C ABI in WebAssembly for generation, formatting and extraction. It needs no filesystem, daemon or shell. The form remains available if only the terminal fails.</p>
-<pre>@@LICENSE@@</pre></details>
-</section>
+<div class="licenses">@@LICENSE@@</div>
+</details>
 </main>
 <footer class="row"><a href="#top">Back to top ↑</a><a href="@@REPO@@#readme">Full CLI and daemon reference ↗</a></footer>
 <script>@@GHOSTTY@@</script>

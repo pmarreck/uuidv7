@@ -2,18 +2,38 @@ const byId = id => document.getElementById(id)
 const sample = byId('uuid').textContent
 const input = byId('input'), ns = byId('ns'), status = byId('status')
 const error = byId('error')
-let current = sample, showTerminal
+let showTerminal
+
+// @big_o {"function":"app.drawFields","id":"uuid_fields","n":"previous IDs","work":"DOM writes","model":"O(1)"}
+function drawFields({id, digits}, nano) {
+  byId('face').dataset.precision = nano ? 'ns' : 'ms'
+  byId('prefix').textContent = id.slice(0,13)
+  const tail = byId('tail')
+  if (!nano) {
+    tail.textContent = id.slice(13)
+    return
+  }
+  function highlight(text, part = 'full') {
+    const span = document.createElement('span')
+    span.className = part
+    span.textContent = text
+    return span
+  }
+  // The first 12 bits follow the version. The next 8 skip the variant,
+  // sharing one hex digit with it and another with the counter.
+  tail.replaceChildren(id.slice(13,15), highlight(id.slice(15,18)), '-',
+    highlight(id[19], 'right'), highlight(id[20]), highlight(id[21], 'left'), id.slice(22))
+  byId('fraction').textContent = String(Number(digits.slice(-6)))
+}
 
 async function boot() {
   const engine = await createEngine(Uint8Array.from(atob('@@WASM@@'), c => c.charCodeAt(0)))
   function display(id, nano) {
     try {
       const r = inspect(engine, id, nano)
-      current = r.id
       ns.checked = nano
-      input.value = current
-      byId('prefix').textContent = current.slice(0,13)
-      byId('tail').textContent = current.slice(13)
+      input.value = r.id
+      drawFields(r, nano)
       byId('utc').textContent = r.utc
       byId('digits').textContent = r.digits
       byId('unit').textContent = nano ? 'nanoseconds' : 'milliseconds'
@@ -30,7 +50,7 @@ async function boot() {
   function generate() {
     try {
       const seed = crypto.getRandomValues(new BigUint64Array(1))[0]
-      display(engine.next(BigInt(Date.now()) * 1000000n, seed), false)
+      display(engine.next(BigInt(Date.now()) * 1000000n, seed), ns.checked)
     } catch {
       error.textContent = 'Browser randomness unavailable. You can still inspect an ID.'
     }
@@ -61,7 +81,7 @@ async function boot() {
   try {
     showTerminal = await attachTerminal(byId('tty'), value => {
       if (value === 'new') generate()
-      else display(value.trim(), false)
+      else display(value.trim(), ns.checked)
     })
     showTerminal(byId('command').textContent, byId('digits').textContent)
   } catch {

@@ -20,6 +20,11 @@ function section(start, end) {
 }
 const html = input => execFileSync('pandoc', ['-f','gfm','-t','html5','--no-highlight','--wrap=none'], {input, encoding:'utf8'})
 const escape = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;')
+// @big_o {"function":"generate.licenseText","id":"license","n":"license bytes","work":"bytes escaped","model":"O(n)"}
+function licenseText(path) {
+  // Preserve paragraph breaks and let the browser wrap the original prose.
+  return escape(read(path).trim()).split(/\r?\n\r?\n/).map(p => '<p>' + p + '</p>').join('\n')
+}
 const [line,digits] = section('```console\n','\n```').split('\n').slice(1)
 const r = inspect(engine, line.split(' ').at(-1))
 assert.equal('$ ' + r.command, line)
@@ -42,7 +47,9 @@ const parts = {
   GHOSTTY:read('package/dist/ghostty-web.umd.cjs'),
   ENGINE:source('engine.mjs').replace(/^export /gm,''),
   APP:source('terminal.js') + source('app.js').replace('@@WASM@@',bytes.toString('base64')),
-  LICENSE:escape(read(license)+'\nGhostty · Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors\nGhostty Web 0.4.0\n'+read('package/LICENSE'))
+  LICENSE:'<h3>uuidv7</h3>' + licenseText(license) +
+    '<h3>Ghostty and Ghostty Web 0.4.0</h3><p>Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors</p>' +
+    licenseText('package/LICENSE')
 }
 const page = source('page.html').replace(/@@([A-Z]+)@@/g, (_, key) => {
   assert(Object.hasOwn(parts,key),key)
