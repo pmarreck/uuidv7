@@ -6,7 +6,7 @@ import Guide
 import Html exposing (Html)
 import Json.Decode as Decode
 import Json.Encode as Encode
-import Prompt
+import LineEditor as Prompt
 import Protocol exposing (Reply(..), ResultRow, Sample)
 
 
@@ -43,6 +43,11 @@ type alias Generation =
     { id : String, time : String, source : String, note : String }
 
 
+freshPrompt : Prompt.Editor
+freshPrompt =
+    Prompt.init { limit = 96, historyLimit = 10 }
+
+
 main : Program Decode.Value Model Guide.Msg
 main =
     Browser.element
@@ -57,7 +62,7 @@ init : Decode.Value -> ( Model, Cmd Guide.Msg )
 init flags =
     case Decode.decodeValue Protocol.sampleDecoder flags of
         Ok sample ->
-            ( Page (State sample (Guide.initial sample) 0 Idle Nothing Prompt.empty), Cmd.none )
+            ( Page (State sample (Guide.initial sample) 0 Idle Nothing freshPrompt), Cmd.none )
 
         Err problem ->
             ( Invalid problem, Cmd.none )
@@ -88,7 +93,7 @@ start state pending tag fields =
 prompt : Prompt.Editor -> List ( String, Encode.Value )
 prompt editor =
     let
-        line : Prompt.Line
+        line : { text : String, cursor : Int }
         line =
             Prompt.snapshot editor
     in
@@ -136,7 +141,7 @@ run state command =
                     Guide.initial state.sample
 
                 ( cleared, show ) =
-                    display { state | generated = Nothing, editor = Prompt.empty } { demo | status = state.demo.status } demo.result.command demo.result.digits
+                    display { state | generated = Nothing, editor = freshPrompt } { demo | status = state.demo.status } demo.result.command demo.result.digits
             in
             ( cleared, Cmd.batch [ show, send state.serial "reset" [] ] )
 

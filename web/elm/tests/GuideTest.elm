@@ -4,11 +4,16 @@ import Command
 import Expect
 import Guide
 import Json.Decode as Decode
-import Prompt
+import LineEditor as Prompt
 import Protocol
 import Test exposing (Test, describe, test)
 import Test.Html.Query as Query
 import Test.Html.Selector as Select
+
+
+freshPrompt : Prompt.Editor
+freshPrompt =
+    Prompt.init { limit = 96, historyLimit = 10 }
 
 
 sample : String
@@ -71,23 +76,28 @@ suite =
                         ]
         , test "submit the entire edited line with a split left arrow and CRLF" <|
             \_ ->
-                Prompt.feed "nw\u{001B}[" Prompt.empty
+                Prompt.feed "nw\u{001B}[" freshPrompt
                     |> Tuple.first
                     |> Prompt.feed "De\u{000D}\n"
                     |> Tuple.second
                     |> Expect.equal [ "new" ]
         , test "Home, Delete, paste, End, Backspace and boundaries" <|
             \_ ->
-                Prompt.feed "xew!\u{001B}[H\u{007F}\u{001B}[3~" Prompt.empty
+                Prompt.feed "xew!\u{001B}[H\u{007F}\u{001B}[3~" freshPrompt
                     |> Tuple.first
                     |> Prompt.paste "n\n"
                     |> Prompt.feed "\u{001B}[F\u{001B}[C\u{0008}"
                     |> Tuple.first
                     |> Prompt.snapshot
                     |> Expect.equal { text = "new", cursor = 3 }
+        , test "prompt prefix occupies five cells before the input wraps" <|
+            \_ ->
+                Prompt.paste "new" freshPrompt
+                    |> Prompt.position { columns = 8, prefix = 5 }
+                    |> Expect.equal { row = 1, column = 0 }
         , test "history restores the draft and insertion index" <|
             \_ ->
-                Prompt.feed "help\u{000D}nw\u{001B}[D\u{001B}[A\u{001B}[B" Prompt.empty
+                Prompt.feed "help\u{000D}nw\u{001B}[D\u{001B}[A\u{001B}[B" freshPrompt
                     |> Tuple.first
                     |> Prompt.snapshot
                     |> Expect.equal { text = "nw", cursor = 1 }

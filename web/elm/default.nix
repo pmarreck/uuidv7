@@ -7,6 +7,7 @@
 { pkgs ? import <nixpkgs> { } }:
 let
   elm = pkgs.elmPackages.elm;
+  editor = import ./nix/editor.nix { inherit pkgs; };
   deps = (builtins.fromJSON (builtins.readFile ./elm.json)).dependencies;
 in
 pkgs.stdenvNoCC.mkDerivation {
@@ -17,6 +18,7 @@ pkgs.stdenvNoCC.mkDerivation {
     fileset = pkgs.lib.fileset.unions [ ./elm.json ./src ];
   };
   nativeBuildInputs = [ elm pkgs.uglify-js ];
+  postPatch = "cp ${editor.source} src/LineEditor.elm";
   buildPhase = import ./nix/elm-home.nix {
     inherit pkgs elm;
     projects = [{ elmJson = ./elm.json; sources = import ./elm-srcs.nix; }];
@@ -29,6 +31,9 @@ pkgs.stdenvNoCC.mkDerivation {
   installPhase = ''
     mkdir -p $out
     cp elm.min.js $out/
+    printf 'LineEditor v1\n\n' > "$out/licenses.txt"
+    cat ${editor.license} >> "$out/licenses.txt"
+    printf '\n\n' >> "$out/licenses.txt"
     ${pkgs.lib.concatStringsSep "\n" (pkgs.lib.mapAttrsToList (name: version: ''
       printf '%s\n\n' '${name} ${version}' >> "$out/licenses.txt"
       cat "$ELM_HOME/${elm.version}/packages/${name}/${version}/LICENSE" >> "$out/licenses.txt"

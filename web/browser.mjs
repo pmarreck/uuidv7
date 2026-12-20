@@ -72,7 +72,7 @@ try{
  const press=async key=>{
    const code=key.length===1?'Key'+key.toUpperCase():key
    const text=key==='Enter'?'\r':key.length===1?key:''
-   const windowsVirtualKeyCode=({Enter:13,ArrowLeft:37,Home:36,End:35,Backspace:8,Delete:46})[key]??key.toUpperCase().charCodeAt(0)
+   const windowsVirtualKeyCode=({Enter:13,ArrowLeft:37,ArrowUp:38,ArrowDown:40,Home:36,End:35,Backspace:8,Delete:46})[key]??key.toUpperCase().charCodeAt(0)
    await dom('Input.dispatchKeyEvent',{type:'keyDown',key,code,text,windowsVirtualKeyCode})
    await dom('Input.dispatchKeyEvent',{type:'keyUp',key,code,windowsVirtualKeyCode})
    await frames()
@@ -146,6 +146,18 @@ try{
  await press('Enter')
  await ready('byId("digits").textContent!=="1700000000123"')
  assert.match(await js('byId("clock").textContent'),/randomized|nine digits/)
+ const beforeHistory=await js('byId("uuid").textContent')
+ await paste('nw\n')
+ await press('ArrowLeft')
+ assert.deepEqual(await block(),[6*w,2*h,w,h])
+ await press('ArrowUp')
+ assert.deepEqual(await block(),[8*w,2*h,w,h])
+ await press('ArrowDown')
+ assert.deepEqual(await block(),[6*w,2*h,w,h])
+ assert.equal(await js('byId("uuid").textContent'),beforeHistory)
+ await press('e')
+ await press('Enter')
+ await ready('byId("uuid").textContent>'+JSON.stringify(beforeHistory))
  await click('reset')
  await js('document.querySelector("#tty textarea").focus()')
  await paste('xew!')
