@@ -16,7 +16,7 @@ $ uuidv7 --extract-timestamp-ms 018bcfe5-687b-76f8-954d-0b2ef7e55687
 That is **2023-11-14T22:13:20.123Z**. The first 12 hex digits encode the time.
 Use milliseconds for IDs from other generators.
 
-[Install](#install) · [Examples](#usage) · [Daemon](#daemon) · [C header](include/uuidv7.h)
+[**Try the interactive UUIDv7 inspector**](https://pmarreck.github.io/uuidv7/README.html) · [Install](#install) · [Examples](#usage) · [Daemon](#daemon) · [C header](include/uuidv7.h)
 
 The first 48 bits store Unix epoch milliseconds and the version and variant bits
 identify UUIDv7. The generator uses a custom nanosecond layout for strict live
