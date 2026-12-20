@@ -123,6 +123,7 @@ assert.match(get('clock').textContent,/Date.now/)
 
 // Only Ghostty should paint a caret in the editable prompt.
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
+assert.match(css, /#tty\s*\{[^{}]*position:\s*relative\b/, 'Keep keyboard focus at the prompt during a drag')
 const hiddenCarets = css.match(/([^{}]+)\{[^{}]*caret-color:\s*transparent\b/)
 assert.deepEqual(hiddenCarets?.[1].trim().split(/\s*,\s*/).sort(),
   ['#tty', '#tty [contenteditable]', '#tty textarea'])
