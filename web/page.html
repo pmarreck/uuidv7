@@ -29,7 +29,7 @@
 <body>
 <header class="row">
 <a class="brand" href="#top"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">@@ICON@@</svg>uuidv7</a>
-<nav><a href="#install">Install</a><a href="#performance">Benchmark</a><a href="@@REPO@@">GitHub ↗</a></nav>
+<nav><a href="#compare">Compare IDs</a><a href="#install">Install</a><a href="#performance">Benchmark</a><a href="@@REPO@@">GitHub ↗</a></nav>
 </header>
 <main id="top">
 <h1>Read the time <em>inside a UUID.</em></h1>
@@ -60,6 +60,7 @@
 <button type="button" id="generate">Generate new</button>
 <button type="button" id="reset">Reset</button></div>
 </form>
+<p id="clock" role="status"></p>
 <p id="error" role="alert"></p>
 <label class="switch"><input type="checkbox" id="ns" aria-describedby="warning"> Decode this project’s nanoseconds</label>
 <p id="warning">Use this only for IDs from the project’s default generator. Other UUIDv7s can store random or counter bits here. The layout cannot be detected from the ID.</p>
@@ -71,7 +72,25 @@
 <div id="tty" aria-label="UUIDv7 prompt"></div>
 </section>
 </article>
-<p class="note">With WebAssembly enabled, the browser runs the Zig core locally. <strong>Generate new</strong> uses the browser’s millisecond clock and random values. The counter stays in this tab until reset or reload. No ID leaves the page.</p>
+<p class="note"><strong>Generate new</strong> reads <code>Temporal.Now.instant().epochNanoseconds</code> when available and falls back to <code>Date.now()</code>. Browsers can round the time. For readings exactly on a millisecond or microsecond boundary, the demo randomizes the last six or three digits respectively. Those digits are illustrative only. The Zig core runs locally and the counter stays in this tab. No ID leaves the page.</p>
+<section id="compare" aria-labelledby="pairTitle">
+<h2 id="pairTitle">Two UUIDs in one millisecond</h2>
+<p>The generator makes A first. Change the delay before B and watch the gold highlight move to the first hex digit that decides their order.</p>
+<fieldset id="pairControls" disabled>
+<legend>Time between IDs</legend>
+<button id="sameMs" type="button" aria-pressed="true">Same millisecond</button>
+<button id="sameNs" type="button" aria-pressed="false">Same nanosecond</button>
+<label for="gap">Delay before B</label>
+<input id="gap" type="range" min="0" max="1000" step="1" value="1">
+<output id="gapValue" for="gap">+1 ns</output>
+</fieldset>
+<div id="pair" aria-live="polite" aria-atomic="true">
+@@PAIR@@
+<p id="later"><strong>Time decides.</strong> Both IDs have the same millisecond prefix. B has a later nanosecond offset, so it sorts after A even though its new counter starts lower.</p>
+<p id="tied" hidden><strong>The counter decides a tie.</strong> When the timestamps match, the generator increments the counter by one, so B is distinct and still sorts after A.</p>
+</div>
+<p class="note">This demo gives the Zig core fixed clock readings and counter seeds so you can repeat the comparison. In live use, the generator picks a fresh random seed when time advances. The demo has its own counter, separate from <strong>Generate new</strong>.</p>
+</section>
 <section class="guide">
 <h2 id="precision">Which digits can I trust?</h2>
 @@PRECISION@@

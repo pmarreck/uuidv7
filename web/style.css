@@ -59,6 +59,8 @@ fieldset:disabled > :is(form,.switch),fieldset:disabled button{display:none}
 .switch{margin-top:18px;gap:9px;font-weight:bold}
 input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:var(--lime);margin:0}
 #error{color:#ffd28e}
+#clock{color:#ffd17c}
+#clock:empty{display:none}
 #warning,#terminal p{color:#c2d6e1;margin:4px 0 16px;max-width:86ch}
 .cli{border-top:1px solid #436074;padding-top:16px;font-size:15px;color:var(--mint)}
 code,pre{overflow-wrap:anywhere}
@@ -66,6 +68,38 @@ code,pre{overflow-wrap:anywhere}
 #tty{min-height:114px;overflow:hidden}
 #tty:focus-within{box-shadow:0 2px var(--lime)}
 .note{color:#375468;margin:16px 0}
+#compare{margin-top:40px;scroll-margin-top:20px}
+#pairControls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px}
+#pairControls:disabled{display:none}
+#pairControls button{background:transparent;border-color:#527082}
+#pairControls button[aria-pressed=true]{background:#14685d;color:white;border-color:#14685d}
+#pairControls label{margin-left:auto}
+#gap{flex:1;max-width:260px;min-width:100px;margin:0;padding:0;cursor:pointer;accent-color:#14685d}
+#gapValue{min-width:8ch;font-size:16px;text-align:right}
+#pair{background:#112c3f;color:#f8f7f0;border-radius:14px;padding:clamp(14px,2.6vw,32px);container-type:inline-size}
+.pairRow{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:16px;padding:13px 0;border-bottom:1px solid #436074;font:15px/1.4 var(--mono)}
+.pairRow b{color:var(--lime)}
+.pairId{font-size:clamp(15px,1.88cqw,19px);white-space:nowrap}
+.pairRow mark{background:#ffd17c;color:#112c3f;font-weight:bold;border-radius:2px;box-shadow:0 2px #ffd17c,0 -2px #ffd17c}
+.pairRow time{color:var(--mint)}
+.pairRow>span{min-width:10ch}
+#pair p{margin:18px 0 0}
+@container (max-width:840px){
+  .pairRow{grid-template-columns:auto 1fr auto;gap:6px 12px}
+  .pairId{grid-column:2/-1;font-size:min(4cqw,20px)}
+  .pairRow time{grid-column:2}
+}
+@container (max-width:455px){
+  .pairRow{grid-template-columns:auto 1fr;gap:5px 8px;font-size:min(4.4cqw,15px)}
+  .pairRow>span{grid-column:2}
+}
+@media(max-width:800px){
+  #pairControls{display:grid;grid-template-columns:auto 1fr auto}
+  #pairControls button{grid-column:1/-1}
+  #pairControls label{font-size:13px}
+  #gap{min-width:0;max-width:none;width:100%}
+  #gapValue{font-size:14px}
+}
 .guide{max-width:76ch;margin:46px auto}
 h2{font-size:34px;margin:36px 0 15px}
 pre{white-space:pre-wrap;font-size:15px;padding:16px;background:#e8efe9;border-radius:8px}

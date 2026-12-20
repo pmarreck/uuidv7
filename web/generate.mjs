@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { createEngine, inspect } from './engine.mjs'
+import { createEngine, inspect, comparePair } from './engine.mjs'
 
 const [markdown, wasm, license, out] = process.argv.slice(2)
 const read = path => readFileSync(path, 'utf8')
@@ -31,6 +31,18 @@ assert.equal('$ ' + r.command, line)
 assert.equal(r.digits, digits)
 assert(md.includes('**' + r.utc + '**'))
 const exact = inspect(engine, r.id, true)
+const pair = comparePair(engine, BigInt(exact.digits), 1)
+const pairRows = [pair.a, pair.b].map((row,i) => {
+  const k = i ? 'b' : 'a'
+  const {id, utc, counter} = row
+  const n = pair.index
+  return `<div class="pairRow">
+<b>${k.toUpperCase()}</b>
+<span class="pairId"><span id="${k}Before">${id.slice(0,n)}</span><mark id="${k}Digit">${id[n]}</mark><span id="${k}After">${id.slice(n+1)}</span></span>
+<time id="${k}Time">${utc}</time>
+<span>Counter <strong id="${k}Counter">${counter}</strong></span>
+</div>`
+}).join('\n')
 const meta = {schema:1,kind:'guide',language:'en',title:'uuidv7',demo:'uuidv7_extract',sources:[repo + '/blob/yolo/README.md']}
 const parts = {
   TITLE:'uuidv7 · Inspect and generate time-ordered UUIDs',
@@ -42,7 +54,7 @@ const parts = {
   INSTALL:html(section('## Install','### Machine-wide')),
   PERF:html(section('## Performance','## Install')),
   ID:r.id, PREFIX:r.id.slice(0,13), TAIL:r.id.slice(13), UTC:r.utc, DIGITS:digits, COMMAND:r.command,
-  NS:exact.digits, NSUTC:exact.utc,
+  NS:exact.digits, NSUTC:exact.utc, PAIR:pairRows,
   STYLE:source('style.css'), ICON:source('icon.svg').split('\n').slice(1,-2).join('\n'),
   GHOSTTY:read('package/dist/ghostty-web.umd.cjs'),
   ENGINE:source('engine.mjs').replace(/^export /gm,''),

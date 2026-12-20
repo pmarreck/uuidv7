@@ -4,6 +4,49 @@ const input = byId('input'), ns = byId('ns'), status = byId('status')
 const error = byId('error')
 let showTerminal
 
+// @big_o {"function":"app.browserTime","id":"clock","n":"previous reads","work":"clock reads","model":"O(1)"}
+function browserTime(random) {
+  let time
+  try { time = globalThis.Temporal?.Now?.instant()?.epochNanoseconds } catch {}
+  const temporal = typeof time === 'bigint'
+  if (!temporal) time = BigInt(Date.now()) * 1000000n
+  const source = temporal ? 'Temporal' : 'Date.now()'
+  // Alignment describes this reading, not the precision of the clock.
+  const step = time % 1000000n === 0n ? 1000000n : time % 1000n === 0n ? 1000n : 1n
+  if (step === 1n) return {time, note:'Temporal supplied all nine digits. The browser may still round its clock.'}
+  const digits = step === 1000000n ? 6 : 3
+  return {
+    time:time + random % step,
+    note:source + ' returned whole ' + (digits === 6 ? 'milliseconds' : 'microseconds') +
+      '. The last ' + digits + ' digits were randomized for demonstration only.'
+  }
+}
+
+function comparison(engine, start) {
+  const slider = byId('gap')
+  function update(gap) {
+    const {a, b, index} = comparePair(engine, start, gap)
+    for (const [key, row] of [['a',a], ['b',b]]) {
+      byId(key+'Before').textContent = row.id.slice(0,index)
+      byId(key+'Digit').textContent = row.id[index]
+      byId(key+'After').textContent = row.id.slice(index+1)
+      byId(key+'Time').textContent = row.utc
+      byId(key+'Counter').textContent = row.counter
+    }
+    slider.value = String(gap)
+    byId('gapValue').textContent = '+' + gap + ' ns'
+    byId('sameMs').ariaPressed = String(gap > 0)
+    byId('sameNs').ariaPressed = String(gap === 0)
+    byId('later').hidden = gap === 0
+    byId('tied').hidden = gap > 0
+  }
+  slider.oninput = () => update(Number(slider.value))
+  byId('sameMs').onclick = () => update(1)
+  byId('sameNs').onclick = () => update(0)
+  byId('pairControls').disabled = false
+  return update
+}
+
 // @big_o {"function":"app.drawFields","id":"uuid_fields","n":"previous IDs","work":"DOM writes","model":"O(1)"}
 function drawFields({id, digits}, nano) {
   byId('face').dataset.precision = nano ? 'ns' : 'ms'
@@ -27,7 +70,10 @@ function drawFields({id, digits}, nano) {
 }
 
 async function boot() {
-  const engine = await createEngine(Uint8Array.from(atob('@@WASM@@'), c => c.charCodeAt(0)))
+  const bytes = Uint8Array.from(atob('@@WASM@@'), c => c.charCodeAt(0))
+  const engine = await createEngine(bytes)
+  const updatePair = comparison(await createEngine(bytes), BigInt(engine.extract(sample, true)))
+  let generated, clockNote, lastTime, sourceNote
   function display(id, nano) {
     try {
       const r = inspect(engine, id, nano)
@@ -38,6 +84,7 @@ async function boot() {
       byId('digits').textContent = r.digits
       byId('unit').textContent = nano ? 'nanoseconds' : 'milliseconds'
       byId('command').textContent = r.command
+      byId('clock').textContent = r.id === generated ? clockNote : ''
       byId('copy').textContent = 'Copy command'
       error.textContent = ''
       showTerminal?.(r.command, r.digits)
@@ -48,11 +95,25 @@ async function boot() {
     }
   }
   function generate() {
+    let entropy
     try {
-      const seed = crypto.getRandomValues(new BigUint64Array(1))[0]
-      display(engine.next(BigInt(Date.now()) * 1000000n, seed), ns.checked)
+      entropy = crypto.getRandomValues(new BigUint64Array(2))
     } catch {
       error.textContent = 'Browser randomness unavailable. You can still inspect an ID.'
+      return
+    }
+    try {
+      const [seed, random] = entropy
+      const {time, note} = browserTime(random)
+      generated = engine.next(time, seed)
+      const encoded = engine.extract(generated, true)
+      if (encoded !== lastTime) sourceNote = note
+      clockNote = (encoded === lastTime ? 'The generator kept the previous time and incremented the counter. ' : '') +
+        sourceNote + ' Encoded offset: ' + Number(encoded.slice(-6)) + ' ns into the millisecond.'
+      lastTime = encoded
+      display(generated, ns.checked)
+    } catch (e) {
+      error.textContent = 'Could not generate an ID. ' + e.message
     }
   }
   byId('inspect').onsubmit = event => {
@@ -61,7 +122,13 @@ async function boot() {
   }
   ns.onchange = () => display(input.value.trim(), ns.checked)
   byId('generate').onclick = generate
-  byId('reset').onclick = () => { engine.reset(); display(sample, false) }
+  byId('reset').onclick = () => {
+    engine.reset()
+    generated = clockNote = lastTime = sourceNote = undefined
+    updatePair(1)
+    display(sample, false)
+  }
+  updatePair(1)
   byId('copy').onclick = async event => {
     const button = event.currentTarget
     try {

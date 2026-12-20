@@ -52,3 +52,23 @@ export function inspect(engine, text, ns = false) {
   const utc = new Date(Number(ms)).toISOString().replace('Z', suffix + 'Z')
   return {id, digits, utc, command: 'uuidv7 --extract-timestamp-' + (ns ? 'ns ' : 'ms ') + id}
 }
+
+// @big_o {"function":"engine.comparePair","id":"two_ticks","n":"gap in nanoseconds","work":"WASM allocations","model":"O(1)"}
+// The comparison owns a separate engine. Each run starts from the same
+// clock reading and seeds so changing only the gap explains the difference.
+export function comparePair(engine, start, gap) {
+  const end = start + BigInt(gap)
+  if (end < start || end / 1000000n !== start / 1000000n)
+    throw Error('Choose two readings in the same millisecond.')
+  engine.reset()
+  function row(time, seed) {
+    const id = engine.next(time, seed)
+    const utc = inspect(engine, id, true).utc
+    const counter = BigInt('0x' + id.replaceAll('-', '')) & ((1n << 54n) - 1n)
+    return {id, utc, counter:String(counter)}
+  }
+  const a = row(start, 41n), b = row(end, 7n)
+  const index = [...a.id].findIndex((c, i) => c !== b.id[i])
+  if (a.id >= b.id) throw Error('The UUIDs did not sort in generation order.')
+  return {a, b, index}
+}

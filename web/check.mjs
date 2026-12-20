@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { createEngine, inspect, parse } from './engine.mjs'
+import { createEngine, inspect, parse, comparePair } from './engine.mjs'
 
 const wasm = readFileSync(process.argv[2])
 const engine = await createEngine(wasm)
@@ -32,9 +32,19 @@ engine.reset()
 assert.equal(engine.next(0n, 0n), zero)
 console.log('README: native extraction, WASM layout, ordering and reset passed')
 
-// The pinned Ghostty calls focus() from open(), including on phones. Exercise
-// the adapter without requiring a graphical environment in the Nix sandbox.
 const {runInNewContext} = await import('node:vm')
+const pairEngine = await createEngine(wasm)
+for (const gap of [0,1,255,256,1000]) {
+  const {a,b,index} = comparePair(pairEngine,BigInt(ns),gap)
+  assert.equal(a.counter,'41')
+  assert.equal(b.counter,gap ? '7' : '42')
+  assert.equal(a.id.slice(0,13), b.id.slice(0,13))
+  assert.equal(a.id.slice(0,index),b.id.slice(0,index))
+  assert(a.id[index] < b.id[index])
+  assert.equal(engine.extract(a.id,true),ns)
+  assert.equal(BigInt(engine.extract(b.id,true)),BigInt(ns)+BigInt(gap))
+}
+assert.throws(() => comparePair(pairEngine,BigInt(ns),1000000), /same millisecond/)
 // Drive the actual checkbox handler. Checking just the extracted timestamp
 // missed a stale diagram when switching precision.
 const elements = new Map()
@@ -51,11 +61,14 @@ const get = id => {
 }
 get('uuid').textContent = sample
 const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8')
-await runInNewContext(app, {
+const engines = [engine, pairEngine]
+const context = {
   document:{getElementById:get, createElement:element},
-  createEngine:async () => engine, inspect, atob:() => '',
-  Date:{now:() => Number(ms)}, crypto:{getRandomValues:buffer => buffer.fill(0n)}
-})
+  createEngine:async () => engines.shift(),
+  inspect, comparePair, atob:() => '',
+  Temporal:undefined, Date:{now:() => Number(ms)}, crypto:{getRandomValues:buffer => buffer.fill(1234567n)}
+}
+await runInNewContext(app, context)
 assert.equal(get('digits').textContent, ms)
 get('ns').checked = true
 get('ns').onchange()
@@ -69,13 +82,46 @@ assert.deepEqual(Array.from(get('tail').parts, p => p.className).filter(Boolean)
   ['full','right','full','left'])
 get('generate').onclick()
 assert.equal(get('ns').checked, true)
-assert.equal(get('digits').textContent, ms + '000000')
-assert.equal(get('fraction').textContent, '0')
+assert.equal(get('digits').textContent, ms + '234567')
+assert.equal(get('fraction').textContent, '234567')
+assert.match(get('clock').textContent, /randomized/i)
+const firstId = get('input').value
+get('sameNs').onclick()
+assert.equal(get('aTime').textContent, get('bTime').textContent)
+assert.equal(get('bCounter').textContent,'42')
+assert.equal(get('tied').hidden,false)
+get('generate').onclick()
+assert(firstId < get('input').value)
+assert.match(get('clock').textContent,/incremented/)
+get('sameMs').onclick()
+assert.equal(get('bCounter').textContent,'7')
+assert(get('aTime').textContent < get('bTime').textContent)
+get('gap').value = '512'
+get('gap').oninput()
+assert.equal(get('gapValue').textContent,'+512 ns')
 get('reset').onclick()
+assert.equal(get('clock').textContent,'')
+assert.equal(get('gap').value,'1')
 assert.equal(get('face').dataset.precision, 'ms')
 assert.equal(get('tail').textContent, sample.slice(13))
 assert.equal(get('ns').checked, false)
 
+for (const [fraction, expected, label] of [
+  [0n, '234567', /6 digits were randomized/],
+  [456000n, '456567', /3 digits were randomized/],
+  [456789n, '456789', /supplied all nine digits/]
+]) {
+  context.Temporal = {Now:{instant:() => ({epochNanoseconds:BigInt(ms)*1000000n + fraction})}}
+  get('generate').onclick()
+  assert.equal(engine.extract(get('input').value,true),ms+expected)
+  assert.match(get('clock').textContent,label)
+  get('reset').onclick()
+}
+context.Temporal = {Now:{instant:() => {throw Error('Unavailable')}}}
+get('generate').onclick()
+assert.match(get('clock').textContent,/Date.now/)
+
+// Ghostty calls focus() from open(), including on phones.
 const terminal = readFileSync(new URL('./terminal.js', import.meta.url), 'utf8')
 for (const [desktop, hash, editing, expected] of [
   [false, '', false, 0], [true, '', false, 1],
