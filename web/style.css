@@ -51,7 +51,8 @@ label,article p,.note{font-size:15px}
 .entry{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,auto);gap:10px;margin-top:6px}
 button,input{border:1px solid #7897a6;border-radius:7px;font-size:15px;color:inherit;background:#19394e;min-height:43px;padding:8px 13px}
 input{background:#0e2433;min-width:0}
-button,summary,.switch,input[type=checkbox]{cursor:pointer}
+button:enabled,summary,summary::marker,.switch,input[type=checkbox]:enabled,a{cursor:pointer}
+button:disabled,input:disabled{cursor:default;opacity:.6}
 .main{background:var(--lime);color:var(--ink);font-weight:bold;border-color:var(--lime)}
 button:hover{border-color:var(--lime);box-shadow:inset 0 0 0 1px var(--lime)}
 :focus-visible{outline:3px solid #e69c1e;outline-offset:3px}
@@ -69,7 +70,7 @@ code,pre{overflow-wrap:anywhere}
 #tty{position:relative;min-height:114px;overflow:hidden}
 #tty,#tty [contenteditable],#tty textarea{caret-color:transparent}
 #tty:focus-within{box-shadow:0 2px var(--lime)}
-.note{color:#375468;margin:16px 0}
+.note{color:#375468;margin:16px 0;overflow-wrap:anywhere}
 #compare{margin-top:40px;scroll-margin-top:20px}
 #pairControls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px}
 #pairControls:disabled{display:none}
@@ -110,7 +111,20 @@ details{margin:32px 0;border-top:1px solid #bcc8c4;padding-top:14px}
 .licenses h3{margin:0;font:700 18px var(--mono)}
 .licenses h3:not(:first-child){margin-top:24px;border-top:1px solid #bcc8c4;padding-top:24px}
 .licenses p:last-child{margin-bottom:0}
-summary{font-weight:bold}
+summary{font-weight:bold;padding:12px 8px;border-radius:6px}
+summary:hover,summary:focus-visible,details[open] summary{background:#d5ebe4;color:#104c46}
+details[open] summary{margin-bottom:12px}
+.comparison>p,#compare>p,.lead{max-width:76ch}
+@media(min-width:1850px){
+  body{max-width:2540px}
+  #demo{display:grid;grid-template-columns:1.08fr 1fr;align-items:start;gap:3vw}
+  #demo>*{min-width:0}
+  .comparison>p{margin-top:0}
+  .guide{margin:46px 0;max-width:none;columns:2;column-gap:5vw}
+  .guide :is(p,ul,ol,pre){max-width:76ch}
+  .guide h2{break-after:avoid}
+  .guide pre{break-inside:avoid}
+}
 footer{border-top:1px solid #bcc8c4;border-bottom:0}
 @media(max-width:920px){
 .entry{grid-template-columns:repeat(3,auto)}
@@ -124,6 +138,7 @@ nav{gap:12px}
 h1{margin-top:24px}
 article{padding:16px}
 .face{margin:18px 0}
+.labels{display:flex;flex-wrap:wrap;gap:4px 16px}
 .entry{gap:6px}
 button{font-size:13px;padding:7px}
 input{font-size:16px}

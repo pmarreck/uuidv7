@@ -45,81 +45,49 @@ for (const gap of [0,1,255,256,1000]) {
   assert.equal(BigInt(engine.extract(b.id,true)),BigInt(ns)+BigInt(gap))
 }
 assert.throws(() => comparePair(pairEngine,BigInt(ns),1000000), /same millisecond/)
-// Drive the actual checkbox handler. Checking just the extracted timestamp
-// missed a stale diagram when switching precision.
-const elements = new Map()
-const element = () => ({
-  textContent:'', dataset:{},
-  replaceChildren(...parts) {
-    this.parts = parts
-    this.textContent = parts.map(p => p.textContent ?? p).join('')
-  }
-})
-const get = id => {
-  if (!elements.has(id)) elements.set(id, element())
-  return elements.get(id)
-}
-get('uuid').textContent = sample
+// Exercise the same WASM requests Elm uses, with a controlled browser clock.
 const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8')
-const engines = [engine, pairEngine]
 const context = {
-  document:{getElementById:get, createElement:element},
-  createEngine:async () => engines.shift(),
-  inspect, comparePair, atob:() => '',
-  Temporal:undefined, Date:{now:() => Number(ms)}, crypto:{getRandomValues:buffer => buffer.fill(1234567n)}
+  inspect,comparePair,engine,pairEngine,Temporal:undefined,
+  Date:{now:()=>Number(ms)}, crypto:{getRandomValues:buffer=>buffer.fill(1234567n)}
 }
-await runInNewContext(app, context)
-assert.equal(get('digits').textContent, ms)
-get('ns').checked = true
-get('ns').onchange()
-assert.equal(get('digits').textContent, ns)
-assert.equal(get('face').dataset.precision, 'ns')
-assert.equal(get('fraction').textContent, '456789')
-assert.equal(get('prefix').textContent + get('tail').textContent, sample)
-assert.deepEqual(Array.from(get('tail').parts, p => p.textContent ?? p),
-  ['-7','6f8','-','9','5','4','d-0b2ef7e55687'])
-assert.deepEqual(Array.from(get('tail').parts, p => p.className).filter(Boolean),
-  ['full','right','full','left'])
-get('generate').onclick()
-assert.equal(get('ns').checked, true)
-assert.equal(get('digits').textContent, ms + '234567')
-assert.equal(get('fraction').textContent, '234567')
-assert.match(get('clock').textContent, /randomized/i)
-const firstId = get('input').value
-get('sameNs').onclick()
-assert.equal(get('aTime').textContent, get('bTime').textContent)
-assert.equal(get('bCounter').textContent,'42')
-assert.equal(get('tied').hidden,false)
-get('generate').onclick()
-assert(firstId < get('input').value)
-assert.match(get('clock').textContent,/incremented/)
-get('sameMs').onclick()
-assert.equal(get('bCounter').textContent,'7')
-assert(get('aTime').textContent < get('bTime').textContent)
-get('gap').value = '512'
-get('gap').oninput()
-assert.equal(get('gapValue').textContent,'+512 ns')
-get('reset').onclick()
-assert.equal(get('clock').textContent,'')
-assert.equal(get('gap').value,'1')
-assert.equal(get('face').dataset.precision, 'ms')
-assert.equal(get('tail').textContent, sample.slice(13))
-assert.equal(get('ns').checked, false)
-
+const call = runInNewContext(app.slice(0,app.indexOf('async function boot')) +
+  '\nconnectCore(engine,pairEngine,' + ns + 'n)',context)
+const generate = () => call({tag:'generate',seq:1,nano:true})
+const reset = () => call({tag:'reset',seq:2})
+reset()
+const result = call({tag:'inspect',seq:0,id:sample,nano:true}).result
+assert.equal(result.digits,ns)
+assert.equal(result.command,'uuidv7 --extract-timestamp-ns '+sample)
+const generated = generate()
+assert.match(generated.source,/randomized/)
+assert.equal(generated.time,ms+'234567')
+const tie = call({tag:'compare',seq:3,gap:0}).pair
+assert.equal(tie.a.utc,tie.b.utc)
+assert.equal(tie.b.counter,'42')
+const next = generate()
+assert(next.result.id > generated.result.id)
+assert.equal(next.time,generated.time)
+assert.equal(call({tag:'compare',seq:4,gap:512}).pair.b.counter,'7')
+assert.throws(()=>call({tag:'compare',seq:5,gap:-1}))
+assert.throws(()=>call({tag:'inspect',seq:6,id:sample,nano:1}))
+assert.throws(()=>call({tag:'unknown',seq:7}))
 for (const [fraction, expected, label] of [
   [0n, '234567', /6 digits were randomized/],
   [456000n, '456567', /3 digits were randomized/],
   [456789n, '456789', /supplied all nine digits/]
 ]) {
+  reset()
   context.Temporal = {Now:{instant:() => ({epochNanoseconds:BigInt(ms)*1000000n + fraction})}}
-  get('generate').onclick()
-  assert.equal(engine.extract(get('input').value,true),ms+expected)
-  assert.match(get('clock').textContent,label)
-  get('reset').onclick()
+  const value = generate()
+  assert.equal(value.result.digits,ms+expected)
+  assert.match(value.source,label)
 }
 context.Temporal = {Now:{instant:() => {throw Error('Unavailable')}}}
-get('generate').onclick()
-assert.match(get('clock').textContent,/Date.now/)
+assert.match(generate().source,/Date.now/)
+const novel = '00000000-0001-7000-8000-000000000003'
+assert.equal(call({tag:'inspect',seq:8,id:novel,nano:false}).result.digits,
+  execFileSync(process.argv[3],['--extract-timestamp-ms',novel],{encoding:'utf8'}).trim())
 
 // Only Ghostty should paint a caret in the editable prompt.
 const css = readFileSync(new URL('./style.css', import.meta.url), 'utf8')
@@ -128,46 +96,78 @@ const hiddenCarets = css.match(/([^{}]+)\{[^{}]*caret-color:\s*transparent\b/)
 assert.deepEqual(hiddenCarets?.[1].trim().split(/\s*,\s*/).sort(),
   ['#tty', '#tty [contenteditable]', '#tty textarea'])
 
-// Ghostty calls focus() from open(), including on phones.
+// Simulate the renderer's actual cursor pass with a controlled clock.
 const terminal = readFileSync(new URL('./terminal.js', import.meta.url), 'utf8')
 for (const [desktop, hash, editing, expected] of [
   [false, '', false, 0], [true, '', false, 1],
   [true, '#install', false, 0], [true, '', true, 0]
 ]) {
-  let focusCount = 0, within = false, active = true, options
+  let focusCount = 0, within = false, active = true, now = 0, instance, strength
   const window = new EventTarget()
   const host = Object.assign(new EventTarget(), {
-    parentElement:{}, clientWidth:600,
+    clientWidth:600,
     matches(selector){ assert.equal(selector, ':focus-within'); return within },
     focus(){ focusCount++; within = true; this.dispatchEvent(new Event('focusin')) }
   })
   class Terminal {
-    constructor(config){ options = this.options = config }
+    constructor(config){
+      instance = this
+      assert.equal(config.cursorBlink,false)
+      assert.equal(config.cursorStyle,'block')
+      this.renderer = {
+        metrics:{width:9,height:16},currentBuffer:{getLine:()=>[]},renderLine(){},
+        ctx:{save(){},restore(){},beginPath(){},rect(){},clip(){}},
+        renderCursor(){strength = this.ctx.globalAlpha}
+      }
+    }
     open(){ this.focus() }
     focus(){ throw Error('Ghostty attempted automatic focus') }
-    resize(){}
-    onData(){}
+    resize(cols,rows){ Object.assign(this,{cols,rows}) }
+    write(value){ this.last = value }
+    onData(){return {dispose(){}}}
+    dispose(){}
   }
   const body = {}
-  await runInNewContext(terminal + '\nattachTerminal(host, () => {})', {
-    GhosttyWeb:{Terminal, init(){}}, ResizeObserver:class { observe(){} },
-    window, document:{body, activeElement: editing ? {} : body, hasFocus:() => active},
-    location:{hash}, scrollY:0,
-    matchMedia:() => ({matches:desktop}), host
+  const document = Object.assign(new EventTarget(),{body,activeElement:editing?{}:body,hasFocus:()=>active})
+  const motion = Object.assign(new EventTarget(),{matches:false})
+  const client = await runInNewContext(terminal + '\nattachTerminal(host,()=>{},{command:"test",output:"1"})',{
+    GhosttyWeb:{Terminal,init(){}},ResizeObserver:class {observe(){} disconnect(){}},
+    window,document,location:{hash},scrollY:0,AbortController,performance:{now:()=>now},
+    matchMedia:q=>q.includes('reduce')?motion:{matches:desktop},host
   })
-  assert.equal(focusCount, expected)
-  assert.equal(options.cursorBlink, Boolean(expected))
+  const frame = time => {
+    now = time
+    instance.renderer.renderCursor(5,2)
+    return strength
+  }
+  assert.equal(focusCount,expected)
+  assert.equal(frame(500),expected?0:1)
   host.focus()
-  assert.equal(options.cursorBlink, true)
+  assert.deepEqual([500,750,1000,1250,1500,2000].map(frame),[1,0.5,0,0.5,1,0])
   active = false
   window.dispatchEvent(new Event('blur'))
-  assert.equal(options.cursorBlink, false)
+  assert.equal(frame(2500),1)
   active = true
   window.dispatchEvent(new Event('focus'))
-  assert.equal(options.cursorBlink, true)
+  assert.equal(frame(2500),1)
+  assert.equal(frame(3000),0)
+  client.render({text:'nw',cursor:1})
+  assert.match(instance.last,/\x1b\[3;7H$/)
+  assert.equal(frame(3000),1)
+  document.hidden = true
+  document.dispatchEvent(new Event('visibilitychange'))
+  assert.equal(frame(3500),1)
+  document.hidden = false
+  document.dispatchEvent(new Event('visibilitychange'))
+  motion.matches = true
+  motion.dispatchEvent(new Event('change'))
+  assert.equal(frame(4000),1)
+  motion.matches = false
+  motion.dispatchEvent(new Event('change'))
+  assert.equal(frame(4500),0)
   within = false
   host.dispatchEvent(new Event('focusout'))
-  assert.equal(options.cursorBlink, false)
   window.dispatchEvent(new Event('focus'))
-  assert.equal(options.cursorBlink, false)
+  assert.equal(frame(5000),1)
+  client.dispose()
 }

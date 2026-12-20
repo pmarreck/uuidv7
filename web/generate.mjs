@@ -1,9 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
+import { dirname } from 'node:path'
 import assert from 'node:assert/strict'
 import { createEngine, inspect, comparePair } from './engine.mjs'
 
-const [markdown, wasm, license, out] = process.argv.slice(2)
+const [markdown, wasm, license, out, elm] = process.argv.slice(2)
 const read = path => readFileSync(path, 'utf8')
 const source = name => read(new URL(name, import.meta.url))
 const repo = 'https://github.com/pmarreck/uuidv7'
@@ -58,10 +59,13 @@ const parts = {
   STYLE:source('style.css'), ICON:source('icon.svg').split('\n').slice(1,-2).join('\n'),
   GHOSTTY:read('package/dist/ghostty-web.umd.cjs'),
   ENGINE:source('engine.mjs').replace(/^export /gm,''),
-  APP:source('terminal.js') + source('app.js').replace('@@WASM@@',bytes.toString('base64')),
+  APP:read(elm) + '\n;' + source('terminal.js') + '\n' + source('app.js') +
+    '\nboot(' + JSON.stringify({result:r,pair}).replaceAll('<','\\u003c') +
+    ',"' + bytes.toString('base64') + '")',
   LICENSE:'<h3>uuidv7</h3>' + licenseText(license) +
     '<h3>Ghostty and Ghostty Web 0.4.0</h3><p>Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors</p>' +
-    licenseText('package/LICENSE')
+    licenseText('package/LICENSE') +
+    '<h3>Elm packages</h3>' + licenseText(dirname(elm) + '/licenses.txt')
 }
 const page = source('page.html').replace(/@@([A-Z]+)@@/g, (_, key) => {
   assert(Object.hasOwn(parts,key),key)

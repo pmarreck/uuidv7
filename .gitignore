@@ -8,6 +8,7 @@ zig-out
 .zig-cache
 zig-pkg
 .nix-out
+elm-stuff/
 /bin/linux
 /bin/macos
 /bin/windows

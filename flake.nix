@@ -143,6 +143,8 @@
       in pkgs.lib.recursiveUpdate {
         packages.default = defaultCli;
         packages.pages = pages;
+        checks.guide = import ./web/elm { inherit pkgs; };
+        checks.elm = import ./web/elm/checks.nix { inherit pkgs; };
         packages.uuidv7-wasm = wasm;
         packages.uuidv7 = defaultCli;
         packages.uuidv7-zig = zigCli;
