@@ -170,7 +170,12 @@ The pieces:
 
 Build products per target: `x86_64-linux-musl` and `aarch64-linux-musl` (static
 executables), `aarch64-macos`, `x86_64-windows-gnu` and `aarch64-windows-gnu`. The
-browser inspector uses the same core compiled for `wasm32-freestanding`.
+browser inspector calls the same core compiled for `wasm32-freestanding`.
+The [interactive README](https://pmarreck.github.io/uuidv7/README.html) also
+runs the C CLI compiled for `wasm32-wasi`. Try `uuidv7 --help`, `uuidv7 --test`
+or `uuidv7 --hyphen 0`. Each command gets a fresh instance. The page shares
+one in-memory counter between the prompt and **Generate new** until reset or
+reload. Daemon sockets and the shared counter file require a native installation.
 Build it with `nix build .#pages -o result-pages` and open `result-pages/README.html`.
 The page bundles the WASM and terminal and works offline.
 

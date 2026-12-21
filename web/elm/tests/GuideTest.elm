@@ -24,10 +24,22 @@ sample =
 suite : Test
 suite =
     describe "UUIDv7 guide"
-        [ test "accepts a compact ID from the extraction command" <|
+        [ test "passes the original compact ID and flags to the command" <|
             \_ ->
                 Command.parse False "uuidv7 --extract-timestamp-ns 018BCFE5687B76F8954D0B2EF7E55687"
+                    |> Expect.equal (Ok (Command.Invoke [ "--extract-timestamp-ns", "018BCFE5687B76F8954D0B2EF7E55687" ]))
+        , test "the form still normalizes a compact ID" <|
+            \_ ->
+                Command.inspect True "018BCFE5687B76F8954D0B2EF7E55687"
                     |> Expect.equal (Ok (Command.Inspect True sample))
+        , test "help and arbitrary options reach main in order" <|
+            \_ ->
+                List.map (Command.parse False) [ "uuidv7 --help", "help", "uuidv7 1 --unknown - -- 2" ]
+                    |> Expect.equal
+                        [ Ok (Command.Invoke [ "--help" ])
+                        , Ok (Command.Invoke [ "--help" ])
+                        , Ok (Command.Invoke [ "1", "--unknown", "-", "--", "2" ])
+                        ]
         , test "rejects the wrong variant, even with a version 7 nibble" <|
             \_ ->
                 Command.parse False "018bcfe5-687b-76f8-154d-0b2ef7e55687"

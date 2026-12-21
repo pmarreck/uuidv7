@@ -2,7 +2,7 @@ name: Interactive README
 on:
   push:
     branches: [yolo]
-    paths: ['README.md', 'web/**', 'src/**', 'build.zig*', 'flake.*', 'LICENSE', '.github/workflows/pages.yml']
+    paths: ['README.md', 'web/**', 'src/**', 'c/**', 'include/**', 'build.zig*', 'flake.*', 'LICENSE', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

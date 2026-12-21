@@ -24,6 +24,7 @@ type alias Demo =
     , copy : String
     , clock : String
     , error : String
+    , transcript : Maybe Protocol.Transcript
     }
 
 
@@ -39,7 +40,7 @@ type Msg
 
 initial : Sample -> Demo
 initial sample =
-    Demo Starting sample.result.id sample.result False sample.pair 1 "Copy command" "" ""
+    Demo Starting sample.result.id sample.result False sample.pair 1 "Copy command" "" "" Nothing
 
 
 fraction : String -> String
@@ -95,9 +96,14 @@ view demo =
                 ]
             , controls inactive demo
             , section [ id "terminal", hidden (demo.status /= Ready) ]
-                [ div [ class "cap" ] [ text "Ghostty · local prompt" ]
-                , p [] [ text "Enter a UUIDv7, new, reset or help. Try the extraction command above. Only local generation and extraction run here. Daemon and filesystem operations require the CLI." ]
+                [ div [ class "cap" ] [ text "Ghostty · C CLI in WebAssembly" ]
+                , p []
+                    [ text "Try "
+                    , code [] [ text "uuidv7 --help" ]
+                    , text " or paste a UUID. Use new to generate an ID and reset to clear the counter. This page runs uuidv7 with space-separated arguments. There’s no shell, disk access or daemon."
+                    ]
                 , div [ id "tty", attribute "aria-label" "UUIDv7 prompt" ] []
+                , commandOutput demo.transcript
                 ]
             ]
         , div [ class "comparison" ]
@@ -108,6 +114,42 @@ view demo =
             , compareView inactive demo.pair demo.gap
             ]
         ]
+
+
+commandOutput : Maybe Protocol.Transcript -> Html Msg
+commandOutput transcript =
+    case transcript of
+        Nothing ->
+            text ""
+
+        Just reply ->
+            let
+                long : Bool
+                long =
+                    String.length reply.output > 96
+            in
+            div [ attribute "role" "status" ]
+                [ div [ id "cli-status", class "cap" ] [ text ("Exit " ++ String.fromInt reply.status) ]
+                , Html.pre
+                    [ id "cli-output"
+                    , attribute "aria-label" "Command output"
+                    , class
+                        (if long then
+                            "scrollable"
+
+                         else
+                            "sr-only"
+                        )
+                    , Html.Attributes.tabindex
+                        (if long then
+                            0
+
+                         else
+                            -1
+                        )
+                    ]
+                    [ text reply.output ]
+                ]
 
 
 controls : Bool -> Demo -> Html Msg

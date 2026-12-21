@@ -34,7 +34,7 @@ type alias State =
 type Pending
     = Idle
     | Reading Bool
-    | Generating Bool
+    | Executing String
     | Comparing Int
     | Copying
 
@@ -119,7 +119,7 @@ problemResult state message =
         demo =
             state.demo
     in
-    display state { demo | error = message ++ " The last result is still shown." } "" message
+    display state { demo | error = message ++ " The last result is still shown.", transcript = Nothing } "" message
 
 
 run : State -> Result String Action -> ( Model, Cmd Guide.Msg )
@@ -131,8 +131,11 @@ run state command =
         Ok (Inspect nano uuid) ->
             start state (Reading nano) "inspect" [ ( "id", Encode.string uuid ), ( "nano", Encode.bool nano ) ]
 
-        Ok (Generate grouped) ->
-            start state (Generating grouped) "generate" [ ( "nano", Encode.bool state.demo.nano ) ]
+        Ok (Invoke args) ->
+            start state
+                (Executing (String.join " " ("uuidv7" :: args)))
+                "execute"
+                [ ( "nano", Encode.bool state.demo.nano ), ( "args", Encode.list Encode.string args ) ]
 
         Ok Reset ->
             let
@@ -144,9 +147,6 @@ run state command =
                     display { state | generated = Nothing, editor = freshPrompt } { demo | status = state.demo.status } demo.result.command demo.result.digits
             in
             ( cleared, Cmd.batch [ show, send state.serial "reset" [] ] )
-
-        Ok Help ->
-            display state state.demo "help" "UUID, new, reset, uuidv7 [--hyphen], uuidv7 --extract-timestamp-ms UUID or --extract-timestamp-ns UUID"
 
 
 update : Guide.Msg -> Model -> ( Model, Cmd Guide.Msg )
@@ -169,7 +169,7 @@ change msg state demo =
             run state (Command.inspect nano (String.trim demo.input))
 
         Guide.New ->
-            run state (Ok (Generate True))
+            run state (Ok (Invoke [ "--hyphen" ]))
 
         Guide.ResetSample ->
             run state (Ok Reset)
@@ -242,20 +242,11 @@ receive reply state demo =
                 _ ->
                     stale
 
-        Generated serial result time source ->
+        Executed serial transcript observation ->
             case state.pending of
-                Generating grouped ->
+                Executing command ->
                     if serial == state.serial then
-                        let
-                            info : Generation
-                            info =
-                                generation result.id time source state.generated
-                        in
-                        if grouped then
-                            display { state | generated = Just info } (success demo demo.nano result (Just info)) "uuidv7 --hyphen" result.id
-
-                        else
-                            display { state | generated = Just info } (success demo demo.nano result (Just info)) "uuidv7" (String.replace "-" "" result.id)
+                        finish state demo command transcript observation
 
                     else
                         stale
@@ -290,6 +281,39 @@ receive reply state demo =
                 stale
 
 
+finish : State -> Guide.Demo -> String -> Protocol.Transcript -> Maybe Protocol.Observation -> ( Model, Cmd Guide.Msg )
+finish state demo command transcript observation =
+    let
+        show : Guide.Demo -> Maybe Generation -> ( Model, Cmd Guide.Msg )
+        show next generated =
+            display { state | generated = generated }
+                { next | transcript = Just transcript, error = "" }
+                command
+                (if String.length transcript.output > 96 then
+                    String.left 78 (List.head (String.lines transcript.output) |> Maybe.withDefault "") ++ "\nFull output below the prompt."
+
+                 else
+                    String.trimRight transcript.output
+                )
+    in
+    case observation of
+        Nothing ->
+            show demo state.generated
+
+        Just observed ->
+            let
+                info : Maybe Generation
+                info =
+                    case observed.time of
+                        Just time ->
+                            Just (generation observed.result.id time observed.source state.generated)
+
+                        Nothing ->
+                            state.generated
+            in
+            show (success demo observed.nano observed.result info) info
+
+
 generation : String -> String -> String -> Maybe Generation -> Generation
 generation uuid time source prior =
     case prior of
@@ -320,4 +344,4 @@ success demo nano result generated =
                 Nothing ->
                     ""
     in
-    { demo | result = result, input = result.id, nano = nano, error = "", copy = "Copy command", clock = note }
+    { demo | result = result, input = result.id, nano = nano, error = "", copy = "Copy command", clock = note, transcript = Nothing }

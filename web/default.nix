@@ -1,10 +1,10 @@
-{ pkgs, wasm, cli }:
+{ pkgs, wasm, wasmCli, cli }:
 let
   guide = import ./elm { inherit pkgs; };
   guideTests = import ./elm/checks.nix { inherit pkgs; };
   renderer = pkgs.fetchurl {
-    url = "https://raw.githubusercontent.com/pmarreck/xattr_stream/2a8de03c5ae2be483050ce973470c8e43b057d2c/web/shared/ghostty/v1/ghostty.mjs";
-    hash = "sha256-3CG7IXtkSqONn3oQ4/4rXpOmhl3Pca7pR+JGvHASpv8=";
+    url = "https://raw.githubusercontent.com/pmarreck/xattr_stream/9bc6368c499c60d5c1f307ad6afacb800ba555a2/web/shared/ghostty/v1/ghostty.mjs";
+    hash = "sha256-4sC0jIh7OLUTU6kNE2cW43DKs7nJf4/pnHjfZ3X5mZI=";
   };
   ghostty = pkgs.fetchurl {
     url = "https://registry.npmjs.org/ghostty-web/-/ghostty-web-0.4.0.tgz";
@@ -19,8 +19,8 @@ in pkgs.runCommand "uuidv7-pages" {
   tar xzf ${ghostty} package/dist/ghostty-web.umd.cjs package/LICENSE
   # Embed the same module in the standalone page and the renderer checks.
   sed 's/^export //' ${renderer} > renderer.js
-  node ${./.}/check.mjs ${wasm}/bin/uuidv7.wasm ${cli}/bin/uuidv7
-  node ${./.}/generate.mjs ${../README.md} ${wasm}/bin/uuidv7.wasm ${../LICENSE} "$out" ${guide}/elm.min.js
+  node ${./.}/check.mjs ${wasm}/bin/uuidv7.wasm ${cli}/bin/uuidv7 ${wasmCli}/bin/uuidv7.wasm
+  node ${./.}/generate.mjs ${../README.md} ${wasm}/bin/uuidv7.wasm ${../LICENSE} "$out" ${guide}/elm.min.js ${wasmCli}/bin/uuidv7.wasm
   resvg ${./icon.svg} "$out/icon.png"
   resvg --use-fonts-dir ${pkgs.dejavu_fonts}/share/fonts preview.svg "$out/preview.png"
   cp "$out/README.html" "$out/index.html"

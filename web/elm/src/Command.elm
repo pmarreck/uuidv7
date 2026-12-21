@@ -1,13 +1,12 @@
 module Command exposing (Action(..), inspect, parse)
 
-{-| Only operations backed by the local UUID core are accepted.
+{-| The editor handles local shortcuts. The C CLI owns option parsing.
 -}
 
 
 type Action
     = Inspect Bool String
-    | Generate Bool
-    | Help
+    | Invoke (List String)
     | Reset
 
 
@@ -19,31 +18,25 @@ parse nano line =
     else
         case String.words line of
             [ "help" ] ->
-                Ok Help
+                Ok (Invoke [ "--help" ])
 
             [ "reset" ] ->
                 Ok Reset
 
             [ "new" ] ->
-                Ok (Generate True)
+                Ok (Invoke [ "--hyphen" ])
 
-            [ "uuidv7" ] ->
-                Ok (Generate False)
+            "uuidv7" :: args ->
+                Ok (Invoke args)
 
-            [ "uuidv7", "--hyphen" ] ->
-                Ok (Generate True)
-
-            [ "uuidv7", "--extract-timestamp-ms", uuid ] ->
-                inspect False uuid
-
-            [ "uuidv7", "--extract-timestamp-ns", uuid ] ->
-                inspect True uuid
+            [ "--help" ] ->
+                Ok (Invoke [ "--help" ])
 
             [ uuid ] ->
                 inspect nano uuid
 
             _ ->
-                Err "Unknown invocation. Type help for local commands."
+                Err "Start the command with uuidv7 or type help."
 
 
 inspect : Bool -> String -> Result String Action

@@ -37,7 +37,7 @@ try{
  return r.result.value
  }
  await dom('Page.enable')
- const url=process.argv[2]||pathToFileURL(path.resolve('result-pages/README.html')).href
+ const url=process.argv[2]?new URL(process.argv[2]).href:pathToFileURL(path.resolve('result-pages/README.html')).href
 
  await dom('Page.bringToFront')
  await dom('Runtime.enable')
@@ -182,6 +182,41 @@ try{
  }
  assert.equal(await js('window.copied'),'$ uuidv')
  console.log('Drag and clipboard passed')
+
+ await load('?cli')
+ const submit=async line=>{await paste(line);await press('Enter')}
+ await submit('uuidv7 --help')
+ assert.equal(await js('byId("error").textContent'),'')
+ const help=await js('byId("cli-output").textContent')
+ assert.match(help,/^uuidv7 - Generate UUIDv7/)
+ assert.match(help,/Usage: uuidv7/)
+ assert.match(help,/Generate UUID with a static timestamp\n$/)
+ assert(await js('byId("cli-output").scrollHeight>byId("cli-output").clientHeight'))
+ await submit('uuidv7 --bogus')
+ assert.match(await js('byId("cli-output").textContent'),/unknown option '--bogus'/)
+ assert.match(await js('byId("cli-status").textContent'),/exit 1/i)
+ await submit('uuidv7 --test')
+ assert.equal(await js('byId("cli-output").textContent'),'uuidv7: self-test passed\n')
+ await submit('uuidv7 --hyphens 0')
+ await ready('byId("digits").textContent==="0"')
+ const epoch=await js('byId("uuid").textContent')
+ assert.match(epoch,/^00000000-0000-7000-80[0-3][0-9a-f]-[0-9a-f]{12}$/)
+ assert.equal(await js('byId("cli-output").textContent'),epoch+'\n')
+ await submit('uuidv7 --extract-timestamp-ns '+epoch)
+ assert.match(await js('byId("cli-output").textContent'),/WARNING: nanosecond extraction.*\n0\n$/)
+ assert(await js('byId("ns").checked'))
+ await submit('uuidv7 --extract-timestamp-ns --mute-warning '+epoch)
+ assert.equal(await js('byId("cli-output").textContent'),'0\n')
+ await submit('uuidv7 --daemon')
+ assert.match(await js('byId("cli-output").textContent'),/native CLI/)
+ await submit('help')
+ assert.equal(await js('byId("cli-output").textContent'),help)
+ await size(320,740)
+ assert(await js('document.documentElement.scrollWidth<=innerWidth && byId("cli-output").scrollWidth<=byId("cli-output").clientWidth'))
+ await click('reset')
+ assert(await js('!byId("cli-output")'))
+ await size(1360,860)
+ console.log('C CLI help, errors, self-test, generation, extraction, warnings and reset passed')
 
  await load('?interactions')
  const typeForm=async text=>{

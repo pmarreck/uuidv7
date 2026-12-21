@@ -15,7 +15,7 @@ async function attachTerminal(host, send, initial) {
   let output = []
   function render({command,output:answer,text='',cursor=0}) {
     if (answer !== undefined) {
-      output = command ? ['$ '+command,answer] : [answer]
+      output = command ? ['$ '+command,...answer.split('\n')] : answer.split('\n')
     }
     prompt.paint({output,prefix:'id > ',text,cursor})
   }

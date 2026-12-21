@@ -70,6 +70,10 @@ code,pre{overflow-wrap:anywhere}
 #tty{position:relative;min-height:114px;overflow:hidden}
 #tty,#tty [contenteditable],#tty textarea{caret-color:transparent}
 #tty:focus-within{box-shadow:0 2px var(--lime)}
+#cli-status{margin-top:10px;color:var(--mint)}
+#cli-output.scrollable{background:#102a3b;color:#f4f8fb;font-size:14px;line-height:1.5;max-height:min(44vh,27em);overflow:auto;overscroll-behavior:contain;margin:6px 0 0}
+#cli-output:focus-visible{outline:2px solid var(--lime)}
+#cli-output.sr-only{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0;margin:0}
 .note{color:#375468;margin:16px 0;overflow-wrap:anywhere}
 #compare{margin-top:40px;scroll-margin-top:20px}
 #pairControls{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px}

@@ -83,7 +83,9 @@
             runHook preBuild
             export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
             ${pkgs.lib.optionalString pkgs.stdenv.isDarwin "unset NIX_CFLAGS_COMPILE NIX_LDFLAGS"}
-            zig build -Doptimize=${profile} -Dtarget=${target} --prefix "$out"
+            jobs=()
+            if [ "$NIX_BUILD_CORES" -gt 0 ]; then jobs=(-j"$NIX_BUILD_CORES"); fi
+            zig build "''${jobs[@]}" -Doptimize=${profile} -Dtarget=${target} --prefix "$out"
             ${pkgs.lib.optionalString (pkgs.lib.hasSuffix "-linux-musl" target) ''
               mkdir -p "$out/lib/systemd/system"
               cp contrib/systemd/uuidv7.{socket,service} "$out/lib/systemd/system/"
@@ -102,7 +104,8 @@
         zigCli = mkZigCli "ReleaseFast" zigTarget;
         zigCliDebug = mkZigCli "Debug" zigTarget;
         wasm = mkZigCli "ReleaseSmall" "wasm32-freestanding";
-        pages = import ./web { inherit pkgs wasm; cli = zigCli; };
+        wasmCli = mkZigCli "ReleaseSmall" "wasm32-wasi";
+        pages = import ./web { inherit pkgs wasm wasmCli; cli = zigCli; };
         defaultCli = if canonical == "zig" then zigCli else luaCli;
         zigTests = pkgs.runCommand "uuidv7z-unit-tests" { nativeBuildInputs = [ zig ]; } ''
           export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
@@ -146,6 +149,7 @@
         checks.guide = import ./web/elm { inherit pkgs; };
         checks.elm = import ./web/elm/checks.nix { inherit pkgs; };
         packages.uuidv7-wasm = wasm;
+        packages.uuidv7-wasm-cli = wasmCli;
         packages.uuidv7 = defaultCli;
         packages.uuidv7-zig = zigCli;
         packages.uuidv7-zig-debug = zigCliDebug;

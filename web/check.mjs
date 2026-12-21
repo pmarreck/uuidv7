@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { createEngine, inspect, parse, comparePair } from './engine.mjs'
 
 const wasm = readFileSync(process.argv[2])
@@ -22,6 +22,38 @@ for (const [flag, digits] of [['ms', ms], ['ns', ns]]) {
   assert.equal(inspect(engine, sample, flag === 'ns').command, 'uuidv7 ' + args.join(' '))
 }
 const zero = '00000000-0000-7000-8000-000000000000'
+const {createCli} = await import('./cli.mjs')
+const cli = await createCli(readFileSync(process.argv[4]))
+const stateDir = mkdtempSync(process.cwd()+'/result-cli-')
+for (const args of [
+  ['--help'], ['-h'], ['--about','0','-h'], ['--test'], ['--help','--bogus'],
+  ['--daemon','bad'], ['--','-'], ['9223372036854775808'],
+  ['--extract-timestamp',sample.toUpperCase().replaceAll('-','')],
+  ['--extract-timestamp-ns',sample], ['--extract-timestamp-ns','--mute-warning',sample],
+  ['--extract-timestamp-ms','bad'], ['--extract-timestamp-ms',sample,'extra'],
+  ['--hyphens','0'], ['-','1','--','2'], ['9223372036854775807']
+]) {
+  const native = spawnSync(process.argv[3],args,{
+    encoding:'utf8',env:{UUIDV7_STATE_DIR:stateDir,UUIDV7_NO_DAEMON:'1'}
+  })
+  const {stdout,stderr,status} = cli.run(args)
+  assert.equal(status,native.status,args.join(' '))
+  assert.equal(stderr,native.stderr,args.join(' '))
+  if (['0','2','9223372036854775807'].includes(args.at(-1))) {
+    // Independently seeded counters differ. Compare encoding and exact time.
+    assert.equal(status,0)
+    assert.equal(stdout.length,native.stdout.length)
+    assert.equal(engine.extract(stdout.trim(),true),args.at(-1))
+    assert.equal(engine.extract(native.stdout.trim(),true),args.at(-1))
+  } else assert.equal(stdout,native.stdout,args.join(' '))
+}
+assert.match(cli.run(['-a']).stdout,/\(wasm32-wasi\)/)
+for (const args of [['--daemon'],['--daemon','--service'],['--api','h'],['--socket-api','h'],['--raw','h']]) {
+  const result = cli.run(args)
+  assert.equal(result.status,1)
+  assert.match(result.stderr,/native/)
+}
+console.log('README: C CLI stdout, stderr and exit codes match native')
 assert.equal(engine.next(0n, 0n), zero)
 const first = engine.next(BigInt(ns), 0n)
 const second = engine.next(BigInt(ns), 1n)
@@ -48,13 +80,25 @@ assert.throws(() => comparePair(pairEngine,BigInt(ns),1000000), /same millisecon
 // Exercise the same WASM requests Elm uses, with a controlled browser clock.
 const app = readFileSync(new URL('./app.js', import.meta.url), 'utf8')
 const context = {
-  inspect,comparePair,engine,pairEngine,Temporal:undefined,
-  Date:{now:()=>Number(ms)}, crypto:{getRandomValues:buffer=>buffer.fill(1234567n)}
+  inspect,comparePair,engine,pairEngine,cli,Temporal:undefined,
+  Date:{now:()=>Number(ms)}, crypto:{getRandomValues:buffer=>buffer.fill(buffer.BYTES_PER_ELEMENT===8?1234567n:0)}
 }
 const call = runInNewContext(app.slice(0,app.indexOf('async function boot')) +
-  '\nconnectCore(engine,pairEngine,' + ns + 'n)',context)
-const generate = () => call({tag:'generate',seq:1,nano:true})
+  '\nconnectCore(engine,pairEngine,' + ns + 'n,cli)',context)
+const execute = args => call({tag:'execute',seq:1,nano:true,args})
+const generate = () => execute(['--hyphen']).observation
 const reset = () => call({tag:'reset',seq:2})
+reset()
+assert.equal(execute(['-','0']).output,zero+'\n')
+assert.equal(execute(['0']).output,'00000000000070008000000000000001\n')
+assert.equal(execute(['--test']).status,0)
+assert.equal(execute(['0']).output,'00000000000070008000000000000002\n')
+reset()
+assert.equal(execute(['--hyphens','0']).output,zero+'\n')
+const extraction = execute(['--extract-timestamp-ns',sample])
+assert.match(extraction.output,/WARNING/)
+assert.equal(extraction.observation.result.digits,ns)
+assert.equal(execute(['--extract-timestamp-ns',sample,'--mute-warning']).output,ns+'\n')
 reset()
 const result = call({tag:'inspect',seq:0,id:sample,nano:true}).result
 assert.equal(result.digits,ns)
@@ -133,7 +177,7 @@ for (const [desktop, hash, editing, expected] of [
   }
   const body = {}
   const document = Object.assign(new EventTarget(),{body,activeElement:editing?{}:body,hasFocus:()=>active})
-  document.createElement = () => ({getContext:()=>({setTransform(){}})})
+  document.createElement = () => ({getContext:()=>({resetTransform(){},clearRect(){},setTransform(){}})})
   const motion = Object.assign(new EventTarget(),{matches:false})
   const client = await runInNewContext(terminal + '\nattachTerminal(host,()=>{},{command:"test",output:"1"})',{
     GhosttyWeb:{Terminal,init(){}},ResizeObserver:class {observe(){} disconnect(){}},

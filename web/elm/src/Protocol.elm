@@ -1,4 +1,4 @@
-module Protocol exposing (Pair, Reply(..), ResultRow, Row, Sample, decodeReply, sampleDecoder)
+module Protocol exposing (Observation, Pair, Reply(..), ResultRow, Row, Sample, Transcript, decodeReply, sampleDecoder)
 
 import Json.Decode as Decode exposing (Decoder, field, int, string)
 
@@ -19,6 +19,14 @@ type alias Sample =
     { result : ResultRow, pair : Pair }
 
 
+type alias Observation =
+    { result : ResultRow, nano : Bool, time : Maybe String, source : String }
+
+
+type alias Transcript =
+    { status : Int, output : String }
+
+
 type Reply
     = Online
     | Offline String
@@ -26,7 +34,7 @@ type Reply
     | Keys String
     | Paste String
     | Inspected Int ResultRow
-    | Generated Int ResultRow String String
+    | Executed Int Transcript (Maybe Observation)
     | Compared Int Pair
     | Copied Int String
     | Failed Int String
@@ -50,6 +58,15 @@ result =
 sampleDecoder : Decoder Sample
 sampleDecoder =
     Decode.map2 Sample (field "result" result) (field "pair" pair)
+
+
+observation : Decoder Observation
+observation =
+    Decode.map4 Observation
+        (field "result" result)
+        (field "nano" Decode.bool)
+        (field "time" (Decode.nullable string))
+        (field "source" string)
 
 
 decodeReply : Decoder Reply
@@ -76,8 +93,11 @@ decodeReply =
                     "inspected" ->
                         Decode.map2 Inspected (field "seq" int) (field "result" result)
 
-                    "generated" ->
-                        Decode.map4 Generated (field "seq" int) (field "result" result) (field "time" string) (field "source" string)
+                    "executed" ->
+                        Decode.map3 Executed
+                            (field "seq" int)
+                            (Decode.map2 Transcript (field "status" int) (field "output" string))
+                            (field "observation" (Decode.nullable observation))
 
                     "compared" ->
                         Decode.map2 Compared (field "seq" int) (field "pair" pair)
