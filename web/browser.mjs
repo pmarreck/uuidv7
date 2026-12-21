@@ -90,6 +90,14 @@ try{
    assert(await js('Array.from(document.querySelectorAll("button:enabled,summary,.switch,#gap,#ns")).every(el=>getComputedStyle(el).cursor==="pointer")'))
    const boxes=await js('["inspector","compare"].map(id=>byId(id).getBoundingClientRect().left)')
    assert.equal(boxes[1]>boxes[0]+100,width>1800)
+   const results=await js('Array.from(document.querySelectorAll("#performance ~ table tbody tr"),tr=>Array.from(tr.cells,c=>c.textContent.trim()))')
+   assert.equal(results.length,2)
+   for (const [i,name] of ['Zig','LuaJIT'].entries()) {
+     const [implementation,rate,cost]=results[i]
+     assert(implementation.startsWith(name))
+     const perSecond=Number(rate.replaceAll(',','')), ns=Number(cost.replaceAll(',',''))
+     assert(perSecond>0 && ns>0 && Math.abs(perSecond*ns/1e9-1)<0.01)
+   }
    await shot('layout-'+width)
  }
  const caretCheck=async ()=>{

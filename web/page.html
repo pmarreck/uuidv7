@@ -71,8 +71,9 @@
 <p>The example encodes <strong>@@NSUTC@@</strong> in this project’s layout. The nanosecond option recovers that encoded time. A coarse clock or a clock that moved backward can make it differ from the actual creation time.</p>
 <p>To generate an ID in a shell, run <code>uuidv7 --hyphen</code>. To reuse the sample time, run <code>uuidv7 --hyphen @@NS@@</code>. The counter can change, so use the fixed example above to reproduce the exact extraction.</p>
 @@INSTALL@@
+<section class="performance" aria-labelledby="performance">
 @@PERF@@
-<p><a href="@@REPO@@/blob/yolo/bench/uuidv7_bench">Benchmark source ↗</a></p>
+</section>
 </section>
 <details><summary>Runtime and licenses</summary>
 <p>Elm runs the inspector, comparison and prompt editor. Ghostty Web renders the terminal using <a href="https://usgraphics.com/products/berkeley-mono">Berkeley Mono</a> by U.S. Graphics Company when installed locally. No font files are distributed. Each command runs the C CLI linked to the Zig core in WebAssembly. The browser supplies the clock, randomness and a page-local counter. The file and socket options in the CLI help apply to native installations. The form remains available if only the terminal fails.</p>

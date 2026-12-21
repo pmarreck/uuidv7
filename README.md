@@ -4,8 +4,8 @@
 
 Generate sortable database IDs across processes and read the time back from a UUIDv7.
 A shared counter keeps live CLI and daemon IDs increasing through clock rollback.
-Use the Zig core via its C ABI or run LuaJIT at
-[about 490,000 compact IDs/s in memory on an M4 Max](#performance).
+The default Zig library generated and formatted
+[14.95 million compact IDs per CPU second](#performance) in memory on an M4 Max.
 Read Unix milliseconds from this ID.
 
 ```console
@@ -258,18 +258,34 @@ when set, `~/Library/Logs/uuidv7.log` on macOS,
 
 ## Performance
 
-The LuaJIT benchmark produced **about 490,000 compact IDs per second**
-in one process with an in-memory counter. It warmed up on 100,000 IDs, then
-generated and formatted 2,000,000 IDs. A separate sample checks ordering,
-version and variant. CLI startup, file locking and daemon traffic are outside
-this measurement.
+On an **Apple M4 Max**, the default Zig library generated and formatted
+**28.2×** as many compact UUIDs per CPU second as LuaJIT in the same
+single-threaded, in-memory workload.
 
-Measured on an **Apple M4 Max** (12P+4E, 128 GB), macOS 26.5, LuaJIT 2.1. Reproduce:
+| Generator | IDs per CPU second | CPU ns per ID |
+|:----------|-------------------:|--------------:|
+| Zig via C ABI | 14,948,800 | 66.9 |
+| LuaJIT | 530,508 | 1,885.0 |
+
+Each figure is the median of 15 fresh processes on December 21, 2026
+(macOS 27.2.1, arm64, Zig 0.16.0 ReleaseFast, LuaJIT 2.1.1774638290).
+Each process warmed up on 100,000 IDs, then timed 2,000,000 IDs with the
+live clock, OS randomness and an in-memory counter. A separate sample of
+250,000 IDs checked hex formatting, version, variant and strict ordering.
+The measurements exclude startup, file locks, daemon traffic and browser execution.
+
+Run one trial of each native benchmark with Nix.
 
 ```sh
-bench/uuidv7_bench            # default 2,000,000
-bench/uuidv7_bench 1000000    # custom count
+nix build .#benchmarks -o result-bench
+result-bench/bin/uuidv7-bench-zig
+result-bench/bin/uuidv7-bench-luajit
 ```
+
+[Zig benchmark in C](bench/uuidv7_bench.c) · [LuaJIT benchmark](bench/uuidv7_bench) ·
+[Raw CPU samples](bench/m4-max.csv). The table uses the one-core request.
+The CSV also records a 12-core request. macOS did not pin either run to
+specific cores, and both generators used one thread throughout.
 
 Daemon batching, for example `uuidv7 --api c1000`, amortizes the socket
 round trip and counter lock across the batch.
@@ -346,8 +362,8 @@ timing), and a **fuzz test** (hostile/malformed/partial protocol input; seeded a
 reproducible). All of these run on Windows too, along with `tests/uuidv7_windows_test`.
 Everything also runs under `nix flake check`,
 which Mechatron Prime CI (the
-project's continuous-integration service) builds for every push. Raw throughput/latency lives in `bench/uuidv7_bench`, kept out of the
-pass/fail suites so loaded CI never makes them flaky.
+project's continuous-integration service) builds for every push. CI runs both
+benchmarks on 50,000 IDs and checks their output without a speed threshold.
 
 ## Layout
 

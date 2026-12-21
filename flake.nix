@@ -107,6 +107,23 @@
         wasmCli = mkZigCli "ReleaseSmall" "wasm32-wasi";
         pages = import ./web { inherit pkgs wasm wasmCli; cli = zigCli; };
         defaultCli = if canonical == "zig" then zigCli else luaCli;
+        benchmarks = pkgs.runCommand "uuidv7-benchmarks" {
+          nativeBuildInputs = [ pkgs.luajit (if pkgs.stdenv.isLinux then zig else pkgs.stdenv.cc) ];
+        } ''
+          mkdir -p "$out/bin" "$out/lib"
+          # Match the Linux archive's musl target and static executable model.
+          ${if pkgs.stdenv.isLinux then ''
+            export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
+            compiler=(zig cc -target ${zigTarget} -static)
+          '' else ''
+            compiler=("$CC")
+          ''}
+          "''${compiler[@]}" -std=c11 -O3 -Wall -Wextra -Werror -I${zigCli}/include \
+            ${./bench/uuidv7_bench.c} ${zigCli}/lib/libuuidv7.a -o "$out/bin/uuidv7-bench-zig"
+          cp ${./lib/uuidv7_core.lua} "$out/lib/uuidv7_core.lua"
+          install -m755 ${./bench/uuidv7_bench} "$out/bin/uuidv7-bench-luajit"
+          patchShebangs "$out/bin/uuidv7-bench-luajit"
+        '';
         zigTests = pkgs.runCommand "uuidv7z-unit-tests" { nativeBuildInputs = [ zig ]; } ''
           export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-global" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-local"
           cd ${zigSource}
@@ -140,12 +157,15 @@
             export UUIDV7_SILENCE_INSECURE_RANDOM=1
             test -e "$uuidv7zUnitTests"
             bash ./test   # the single complete entry point (every suite)
-            luajit bench/uuidv7_bench 50000   # validates the bench runs + its correctness check on Linux
+            # Check the benchmark workloads, with no speed threshold in CI.
+            ${benchmarks}/bin/uuidv7-bench-zig 50000
+            ${benchmarks}/bin/uuidv7-bench-luajit 50000
             touch $out
         '';
       in pkgs.lib.recursiveUpdate {
         packages.default = defaultCli;
         packages.pages = pages;
+        packages.benchmarks = benchmarks;
         checks.guide = import ./web/elm { inherit pkgs; };
         checks.elm = import ./web/elm/checks.nix { inherit pkgs; };
         packages.uuidv7-wasm = wasm;

@@ -53,7 +53,7 @@ const parts = {
   LEAD:html(md.split("\n\n")[2]),
   PRECISION:html(section('The first 48 bits','## Features').replace('](CODE_REVIEW.md)', ']('+repo+'/blob/yolo/CODE_REVIEW.md)')),
   INSTALL:html(section('## Install','### Machine-wide')),
-  PERF:html(section('## Performance','## Install')),
+  PERF:html(section('## Performance','## Install').replaceAll('](bench/', ']('+repo+'/blob/yolo/bench/')),
   ID:r.id, PREFIX:r.id.slice(0,13), TAIL:r.id.slice(13), UTC:r.utc, DIGITS:digits, COMMAND:r.command,
   NS:exact.digits, NSUTC:exact.utc, PAIR:pairRows,
   STYLE:source('style.css'), ICON:source('icon.svg').split('\n').slice(1,-2).join('\n'),
